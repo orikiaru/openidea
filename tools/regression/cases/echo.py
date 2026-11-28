@@ -199,6 +199,14 @@ class EchoCase(Case):
             ctx.procs.remove(probe)
             output = probe_path.read_text(encoding="utf-8", errors="replace")
             assert probe.returncode == 0 and "rpc close batch closed=1 open=2 bad=0" in output, output
+            for option, partial in (("tcp-session-shutdown", 1), ("tcp-session-shutdown-init-failure", 0)):
+                probe, probe_path = ctx.start(option, [str(ctx.work / ("ipcclient" + SUFFIX)), "--" + option])
+                probe.wait(timeout=15)
+                ctx.procs.remove(probe)
+                output = probe_path.read_text(encoding="utf-8", errors="replace")
+                expected = f"tcp shutdown partial={partial} live=0 removed=2 destroyed=1/2 eof=2 loop=0 bad=0"
+                assert probe.returncode == 0 and expected in output.splitlines(), (probe.returncode, output)
+                print(expected, flush=True)
             rpc_ingress_faults()
             ctx.stop(ctx.server)
             ctx.server.wait(timeout=10)

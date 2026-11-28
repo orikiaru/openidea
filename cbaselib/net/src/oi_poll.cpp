@@ -22,6 +22,7 @@
 #include <uv.h>
 #include "oi_poll.h"
 #include "oi_channel.h"
+#include "oi_tcp_channel.h"
 #include "oi_fifo_channel.h"
 #include "oi_thread.h"
 #include "oi_header.h"
@@ -49,6 +50,8 @@ struct IoWatch
 	bool bCloseReclaimArmed = false;
 	int32_t iPausedMask = 0;
 	std::atomic<Channel*> pChannel{nullptr};
+	TCP_Channel* pOwnedTcp = nullptr;
+	std::shared_ptr<IoWatch> pNextAtStop; // 停服时串起已有登记，关闭回调重入也不会使下一项失效。
 	net_socket_t iDescriptor = INVALID_SOCKET_ID;
 	int32_t iMask = 0;
 	// libuv 借用内存到 close 回调。排队的请求也各持一份。
@@ -263,6 +266,7 @@ struct Poll::State
 	// 只有 loop 增删。后台注销也须安全查表，单线程的掩码读写不取此锁。
 	::OI::Thread::NativeMutex stWatchLock;
 	std::unordered_map<Channel*, std::shared_ptr<IoWatch>> mWatches;
+	bool bTcpSessionsClosed = false; // 只在 poll 线程读写。
 #ifndef _SINGLE_THREAD_
 	::OI::Thread::NativeMutexCond stRemoved;
 #endif
@@ -426,6 +430,8 @@ struct Poll::State
 			bReady = false;
 		}
 		Drain();
+		// 初始化失败也可能已有连接，直接 StopAndJoin 时同样释放。
+		GetInstance().CloseTcpSessions();
 		pWakeup.reset();
 		{
 			::OI::Thread::NativeMutexGuard stGuard(stWatchLock);
@@ -797,10 +803,47 @@ int32_t Poll::IOEventRegister(Channel* pPointer, bool bAllowRead, bool bAllowWri
 	}, &stRegistration);
 }
 
-int32_t Poll::RegisterOnLoop(Channel* pChannel, int32_t iMask)
+void Poll::CloseTcpSessions()
 {
 	assert(InLoopThread());
 	auto& stState = *m_pState;
+	if (stState.bTcpSessionsClosed)
+	{
+		return;
+	}
+	std::shared_ptr<IoWatch> pNext;
+	{
+		::OI::Thread::NativeMutexGuard stGuard(stState.stWatchLock);
+		for (const auto& [pChannel, pWatch] : stState.mWatches)
+		{
+			if (pWatch->pOwnedTcp)
+			{
+				pWatch->pNextAtStop = std::move(pNext);
+				pNext = pWatch;
+			}
+		}
+		stState.bTcpSessionsClosed = true;
+	}
+	// 关闭通知可以重入管理器并摘掉另一个通道，每次先核对这份登记仍有效。
+	while (pNext)
+	{
+		auto pWatch = std::move(pNext);
+		pNext = std::move(pWatch->pNextAtStop);
+		if (pWatch->pChannel.load())
+		{
+			pWatch->pOwnedTcp->CloseOnStop();
+		}
+	}
+}
+
+int32_t Poll::RegisterOnLoop(Channel* pChannel, int32_t iMask, TCP_Channel* pOwnedTcp)
+{
+	assert(InLoopThread());
+	auto& stState = *m_pState;
+	if (pOwnedTcp && stState.bTcpSessionsClosed)
+	{
+		return OI_ERR_CANCELLED;
+	}
 	::OI::Thread::NativeMutexGuard stGuard(stState.stWatchLock);
 	auto pWatch = std::make_shared<IoWatch>();
 	auto [it, bInserted] = stState.mWatches.try_emplace(pChannel, nullptr);
@@ -835,6 +878,7 @@ int32_t Poll::RegisterOnLoop(Channel* pChannel, int32_t iMask)
 		return OI_ERR_SOCKET;
 	}
 	pChannel->iEventMask = iMask;
+	pWatch->pOwnedTcp = pOwnedTcp;
 	pWatch->pChannel.store(pChannel);
 	it->second = std::move(pWatch);
 	return OI_OK;

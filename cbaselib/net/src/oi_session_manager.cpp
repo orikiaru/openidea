@@ -679,10 +679,19 @@ void SessionManager::RegisterSession(Session* pSession, const std::string& sEndp
 	pSession->SetSessionID(iSessionIdLocal);
 }
 
+int32_t SessionManager::RegisterTcpSession(TCP_Channel* pChannel)
+{
+	return Poll::GetInstance().StartListener([](void* pArgument) -> int32_t
+	{
+		auto* pTcp = static_cast<TCP_Channel*>(pArgument);
+		return Poll::GetInstance().RegisterOnLoop(pTcp, IO_EV_READ, pTcp);
+	}, pChannel);
+}
+
 int32_t SessionManager::AddSession(net_socket_t iNewDescriptor)
 {
 	Session* pSessionLocal = CloneSession();
-	Channel* pChannelLocal = NULL;
+	TCP_Channel* pChannelLocal = NULL;
 	if (GetSessionType() == SESSION_TYPE_TCP)
 	{
 		NetSocket stText;
@@ -698,7 +707,7 @@ int32_t SessionManager::AddSession(net_socket_t iNewDescriptor)
 		return OI_ERR_INVALID_ARGUMENT;
 	}
 	pSessionLocal->SetChannel(pChannelLocal);
-	const int32_t iRegisterStatus = Poll::GetInstance().IOEventRegister(pChannelLocal, true, false);
+	const int32_t iRegisterStatus = RegisterTcpSession(pChannelLocal);
 	if (iRegisterStatus != OI_OK)
 	{
 		LOG_ERROR("SessionManager::AddSession poll register failed id=%s", GetIDString().c_str());

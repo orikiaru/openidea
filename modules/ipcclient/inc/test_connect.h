@@ -13,6 +13,7 @@ class TestConnect
 	OI::Coro::TaskResult<int> CheckClientConnect();
 
   public:
+	static int32_t CheckShutdown(bool bFailInit);
 	// 协程建连、拒绝，以及 32 个等待者共用一条连接。回调里再次 StartClient 时，新一代收不到旧连接的成功。
 	OI::Coro::TaskResult<int> Run();
 };

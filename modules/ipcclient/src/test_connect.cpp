@@ -1,4 +1,6 @@
 #include "test_connect.h"
+#include "oi_app.h"
+#include "oi_rpc_session_manager.h"
 #include "hold_test.h"
 #include "oi_rpc_coro.h"
 #include "oi_http.h"
@@ -35,6 +37,164 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+class TcpShutdownProbe : public OI::Rpc::ProtoSessionManager
+{
+	class ProbeSession : public OI::Rpc::ProtoSession
+	{
+		TcpShutdownProbe& m_stOwner;
+
+	  public:
+		explicit ProbeSession(TcpShutdownProbe& stOwner)
+		    : ProtoSession(&stOwner), m_stOwner(stOwner)
+		{
+		}
+		~ProbeSession()
+		{
+			++m_stOwner.m_iDestroyed;
+		}
+		void OnDataIn() override
+		{
+			ProtoSession::OnDataIn();
+			if (stInputBuffer.Size() == 1 && *stInputBuffer.Begin() == 'x')
+			{
+				auto& stOwner = m_stOwner;
+				++stOwner.m_iPartial;
+				stOwner.m_bReading = true;
+				OI::Thread::ThreadPool::GetInstance().RequestStop(OI_OK);
+				stOwner.m_bReading = false;
+			}
+		}
+		void DisableEvents()
+		{
+			OI::Net::Poll::GetInstance().ChangeEvents(pChannel, 0, OI::Net::IO_EV_REG);
+		}
+	};
+	net_socket_t m_vPeers[2] = {INVALID_SOCKET_ID, INVALID_SOCKET_ID};
+	ProbeSession* m_pHeld = nullptr;
+	bool m_bReading = false;
+	bool m_bClosedDuringRead = false;
+	bool m_bFailInit;
+	int32_t m_iPartial = 0;
+	int32_t m_iRemoved = 0;
+	int32_t m_iDestroyed = 0;
+	OI::Net::Session* CloneSession() override
+	{
+		return new ProbeSession(*this);
+	}
+	void OnAddSession(OI::Net::Session* pSession) override
+	{
+		if (mSessionMap.size() == 2)
+		{
+			m_pHeld = static_cast<ProbeSession*>(pSession);
+			m_pHeld->AddRef();
+		}
+	}
+	void OnDelSession(const OI::Net::Session*) override
+	{
+		++m_iRemoved;
+		if (m_bReading)
+		{
+			m_bClosedDuringRead = true;
+		}
+	}
+
+  public:
+	explicit TcpShutdownProbe(bool bFailInit)
+	    : m_bFailInit(bFailInit)
+	{
+	}
+	~TcpShutdownProbe()
+	{
+		for (auto iPeer : m_vPeers)
+		{
+			NetOs_Close(iPeer);
+		}
+		if (m_pHeld)
+		{
+			m_pHeld->Release();
+		}
+	}
+	int32_t Open()
+	{
+		for (auto& iPeer : m_vPeers)
+		{
+			uv_os_sock_t vPair[2];
+			if (uv_socketpair(SOCK_STREAM, 0, vPair, 0, 0) != 0)
+			{
+				return OI_ERR_SOCKET;
+			}
+			iPeer = vPair[1];
+			const int32_t iOpen = AddSession(vPair[0]);
+			if (iOpen != OI_OK)
+			{
+				return iOpen;
+			}
+		}
+		if (!m_pHeld || CloseSession(m_pHeld->GetSessionID()) != OI_OK)
+		{
+			return OI_ERR_FAIL;
+		}
+		// 第二条已从会话表摘掉，尚未发生下一次 IO。第一条的残帧触发停服。
+		m_pHeld->DisableEvents();
+		if (m_bFailInit)
+		{
+			return OI_ERR_INVALID_ARGUMENT;
+		}
+		if (NetOs_Send(m_vPeers[0], "x", 1) != 1)
+		{
+			return OI_ERR_SOCKET;
+		}
+		return OI_OK;
+	}
+	int32_t Check(int32_t iRun)
+	{
+		const int32_t iLoop = OI::Net::Poll::GetInstance().StopAndJoin();
+		const int32_t iExpectedRun = m_bFailInit ? OI_ERR_INVALID_ARGUMENT : OI_OK;
+		if (iRun != iExpectedRun || !m_pHeld)
+		{
+			std::fprintf(stderr, "tcp shutdown setup failed code=%d loop=%d\n", iRun, iLoop);
+			return OI_ERR_FAIL;
+		}
+		const int32_t iBeforeRelease = m_iDestroyed;
+		m_pHeld->Release();
+		m_pHeld = nullptr;
+		const int32_t iExpectedPartial = m_bFailInit ? 0 : 1;
+		const bool bReleased = m_iPartial == iExpectedPartial && !m_bClosedDuringRead && mSessionMap.empty() &&
+		                       m_iRemoved == 2 && iBeforeRelease == 1 && m_iDestroyed == 2;
+		int32_t iEof = 0;
+		if (bReleased)
+		{
+			for (auto iPeer : m_vPeers)
+			{
+				char cByte;
+				if (NetOs_Recv(iPeer, &cByte, 1) == 0)
+				{
+					++iEof;
+				}
+			}
+		}
+		const bool bPassed = bReleased && iLoop == 0 && iEof == 2;
+		std::printf("tcp shutdown partial=%d live=%zu removed=%d destroyed=%d/%d eof=%d loop=%d bad=%d\n",
+		    m_iPartial, mSessionMap.size(), m_iRemoved, iBeforeRelease, m_iDestroyed, iEof, iLoop, bPassed ? 0 : 1);
+		return bPassed ? OI_OK : OI_ERR_FAIL;
+	}
+};
+
+int32_t TestConnect::CheckShutdown(bool bFailInit)
+{
+	TcpShutdownProbe stProbe(bFailInit);
+	auto fnOpen = [](void* pArgument) -> int32_t
+	{
+		return static_cast<TcpShutdownProbe*>(pArgument)->Open();
+	};
+	auto fnInit = [&stProbe, fnOpen]()
+	{
+		return OI::Net::Poll::GetInstance().StartListener(fnOpen, &stProbe);
+	};
+	const int32_t iRun = OI::Base::RunFramework(fnInit);
+	return stProbe.Check(iRun);
+}
 
 class TestConnect::ClientConnectProbe : public OI::Net::SessionManager
 {

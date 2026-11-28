@@ -1,5 +1,7 @@
 #include "oi_net_channel.h"
 #include "oi_session.h"
+#include "oi_session_manager.h"
+#include "oi_thread.h"
 #include "oi_net_os.h"
 namespace OI
 {
@@ -30,12 +32,36 @@ bool NetChannel::TryClose()
 	return false;
 }
 
+void NetChannel::CloseOnStop()
+{
+	// 先撤销事件，再由管理器关闭会话；关闭通知重入时不会再次派发这个通道。
+	Poll::GetInstance().IOEventUnRegister(this);
+	try
+	{
+		// 已主动关闭的会话不在表中，但通道仍持有初始引用。
+		pSession->pSessionManager->CloseSession(pSession->GetSessionID());
+	}
+	catch (...)
+	{
+		::OI::Thread::ReportTaskError(std::current_exception());
+	}
+	pSession->DetachChannel();
+	Destroy();
+}
+
 void NetChannel::Destroy()
 {
 	if (pSession)
 	{
 		// 会话已经从管理器解绑，在销毁前通知客户端清理等待并安排重连。
-		pSession->OnClose();
+		try
+		{
+			pSession->OnClose();
+		}
+		catch (...)
+		{
+			::OI::Thread::ReportTaskError(std::current_exception());
+		}
 		pSession->Release();
 	}
 	delete this;

@@ -53,6 +53,8 @@ Redis 也单独测。开关是 `[Test] redis`。先起本机 Redis（`maxmemory 
 | 背压与恢复 | `log-backpressure` 检查落盘内容、峰值限额、暂停和 pending=0；`log-contract` 检查每条接纳/拒绝及恢复后文件 FIFO；Redis 字节/数量限流各有定向断言。 | 慢盘同文正文无法单独证明逐条不丢不重；日志活动会话发送失败与断连竞态、断电持久性未覆盖。 |
 | 计时与性能 | `blocking-wake` / `mysql-wake` 用单调时钟采样，同一次请求记录分位、总量和慢样本并校验数值；可选同机 p99 预算。 | 无默认机器阈值；分段依赖测试钩子及单线程构建，多线程可跳过，不同请求或轮次不能相减推算延迟，性能专项默认不进全量。 |
 
+`rpc-ingress` 还启动 `ipcclient --tcp-session-shutdown` 和 `--tcp-session-shutdown-init-failure`：两条真实套接字连接中，一条提前逻辑关闭并保留外部引用，另一条在正常路径收到残帧时请求停服；初始化失败路径在建连后返回错误。分别要求 `tcp shutdown partial=1` / `partial=0`，其余均为 `live=0 removed=2 destroyed=1/2 eof=2 loop=0 bad=0`，验证回调退出后移除会话、外部引用释放前后销毁、对端 EOF 和 loop 收尾。通过标记以当次运行结果为准。
+
 ## 1. 范围与通过条件
 
 配置命令行参数检查随矩阵每种线程模式运行，也可定向执行 `python3 tools/test_config_arguments.py --bin-dir deploy/bin`，成功输出 `config arguments PASS`。检查七个程序默认路径和带空格的显式路径实际进入配置解析，检查 ipcserver 旧位置参数及显式配置优先级、缺值与重复参数拒绝，并检查 ipcclient 和 logd 的初始化前探针在配置参数前后均保持原结果。选中路径用无效 TOML 的解析失败消息核验；另在默认配置不存在时用合法配置运行 ipcclient 的 UDP 关闭探针，验证两种参数顺序均能成功初始化和执行。该检查不需要测试钩子。

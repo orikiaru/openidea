@@ -12,6 +12,9 @@ namespace Net
 
 class NetChannel : public Channel
 {
+	friend class Poll;
+	void CloseOnStop();
+
   protected:
 	::OI::Base::Bytes stInputBuffer;
 	::OI::Base::Bytes stOutputBuffer;

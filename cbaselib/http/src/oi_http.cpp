@@ -1198,7 +1198,7 @@ void HttpSessionManager::Connected(const Pending& pCall, net_socket_t iSocket)
 	auto* pChannel = new Net::TCP_Channel(stSocket, pSession);
 	pSession->SetChannel(pChannel);
 	AddSession(pSession, Net::NetAddr::Endpoint(pCall->stOrigin.sHost, std::to_string(pCall->stOrigin.iPort)), iMaxSendQueueBytes, iMaxReceiveBufferBytes);
-	const int32_t iRegisterStatus = Net::Poll::GetInstance().IOEventRegister(pChannel, true, false);
+	const int32_t iRegisterStatus = RegisterTcpSession(pChannel);
 	if (iRegisterStatus != OI_OK)
 	{
 		CloseSession(pSession->GetSessionID());

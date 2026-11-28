@@ -11,6 +11,7 @@
 #include "oi_base.h"
 #include "ipcclient.h"
 #include "test_hold.h"
+#include "test_connect.h"
 #include "oi_rpc_session_manager.h"
 #include "oi_timer_manager.h"
 #include "test_timer.h"
@@ -227,6 +228,14 @@ int main(int iArgumentCount, char* vArguments[])
 	{
 		std::fprintf(stderr, "ipcclient framework ready\n");
 		std::fflush(stderr);
+	}
+	if (iArgumentCount == 2 && std::strcmp(vArguments[1], "--tcp-session-shutdown") == 0)
+	{
+		return TestConnect::CheckShutdown(false);
+	}
+	if (iArgumentCount == 2 && std::strcmp(vArguments[1], "--tcp-session-shutdown-init-failure") == 0)
+	{
+		return TestConnect::CheckShutdown(true);
 	}
 	if (iArgumentCount == 2 && std::strcmp(vArguments[1], "--poll-udp-close") == 0)
 	{

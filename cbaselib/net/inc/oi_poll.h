@@ -4,12 +4,18 @@
 #include "oi_singleton.h"
 struct uv_loop_s;
 struct uv_timer_s;
+namespace OI::Thread
+{
+class ThreadPool;
+}
 namespace OI
 {
 namespace Net
 {
 
 class Channel;
+class TCP_Channel;
+class SessionManager;
 
 // 套接字在 poll 上关心的事件。REG 表示读或写至少打开了一个。
 enum IO_EVENT_MASK
@@ -23,13 +29,16 @@ enum IO_EVENT_MASK
 class Poll
 {
 	DECLARE_SINGLETON(Poll)
+	friend class ::OI::Thread::ThreadPool;
 	friend class UDP_Channel;
+	friend class SessionManager;
+	void CloseTcpSessions();
 	// loop 接管已初始化的计时器，和本通道的 watch 一起关闭。
 	void AdoptWatchTimer(Channel* pChannel, uv_timer_s* pTimer);
 	struct State;
 	std::unique_ptr<State> m_pState;
 	Poll();
-	int32_t RegisterOnLoop(Channel* pChannel, int32_t iMask);
+	int32_t RegisterOnLoop(Channel* pChannel, int32_t iMask, TCP_Channel* pOwnedTcp = nullptr);
 	// 跑 libuv 的线程。单线程就是调用 Init 的那条。
 	std::thread::id m_stLoopThread;
 	// 多线程下的 poll 线程。StopAndJoin 等它结束。

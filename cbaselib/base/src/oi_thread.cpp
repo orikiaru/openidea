@@ -166,7 +166,8 @@ void ThreadPool::RequestStop(int iCode)
 		}
 		iExitCode = iCode;
 	}
-	::OI::Net::Poll::GetInstance().CallOnLoop([](void* pArgument)
+	// 停服可以从 TCP 收包栈发起。退出当前 IO 回调后才能销毁它正在使用的通道。
+	::OI::Net::Poll::GetInstance().PostOnLoop([](void* pArgument)
 	{
 		auto fnFinish = [](void* pArgumentLocal)
 		{
@@ -190,6 +191,7 @@ void ThreadPool::FinishStop()
 			ReportTaskError(std::current_exception());
 		}
 	}
+	::OI::Net::Poll::GetInstance().CloseTcpSessions();
 	{
 		::OI::Thread::MutexGuard stLock(stStopMutex);
 		bStop.store(true);

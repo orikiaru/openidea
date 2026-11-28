@@ -34,6 +34,7 @@ enum SESSION_TYPE
 class SessionManager;
 class AcceptChannel;
 class ConnectChannel;
+class TCP_Channel;
 class UDP_Channel;
 class NetAddr;
 
@@ -191,6 +192,8 @@ class SessionManager
 	//AcceptSession调用,必然由IO线程触发
 	// poll 线程上用连上的 TCP 套接字建一条会话并纳入表。监听口不是会话。挂 poll 失败就关掉这条，不通知业务。
 	int32_t AddSession(net_socket_t iNewDescriptor);
+	// 登记框架接管的已连接 TCP 通道，未等到关闭事件时由停服路径回收。
+	static int32_t RegisterTcpSession(TCP_Channel* pChannel);
 	// poll 线程上纳入一条已经建好的会话。
 	void AddSession(Session* pSession);
 	// 同上，并带上对端地址和这条会话自己的收发上限。

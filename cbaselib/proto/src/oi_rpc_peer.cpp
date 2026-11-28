@@ -145,7 +145,7 @@ sid_t ProtoSessionManager::AdoptPeer(net_socket_t iSocketLocal, const std::share
 	int32_t iRegisterStatus;
 	try
 	{
-		iRegisterStatus = ::OI::Net::Poll::GetInstance().IOEventRegister(pChannel.get(), true, false);
+		iRegisterStatus = RegisterTcpSession(pChannel.get());
 	}
 	catch (...)
 	{
