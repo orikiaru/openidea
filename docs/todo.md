@@ -12,9 +12,9 @@
 
 UDP ICMP/poll、旧 Windows ST admission、helper 120、停服 EBUSY、注册失败 fd 复用等均迁到 [条件待办 B：复现证据](<../todonext.md#b-需要抓到复现证据>)；旧 admission 的完整证据仍在 [故障记录](<windows-st-admission-20261121.md>)。无匹配 PDB/dump/二进制身份不能归因或用后来通过关闭。
 
-## Redis 迟到回包偶发问题：已复现，根因待定位
+## Redis 迟到回包的历史未决记录
 
-完整历史时间线、`max_pending` 永不回包风险与复现/关闭要求统一迁到 [Redis 观察时间线](<../todonext.md#hold-的-redis-late-ping-偶发超时>)。继续按 [测试规程](<testing.md>)运行 `--case hold-redis`，指定 `--artifacts` / `--redis-timeline`；不能放宽断言或以一次通过关闭，MONITOR 执行记录不等于回包到达证据。
+完整历史时间线、`max_pending` 永不回包风险与复现/关闭要求见 [Redis 观察时间线](<../todonext.md#hold-的-redis-late-ping-偶发超时>)。墙钟回拨的受控重演与夹具修正见[归档](fixed.md#2026-11-28-上游墙钟回拨造成-hold-回归假失败)；11 月 11 日原始超时仍未证实，MONITOR 执行记录不等于回包到达证据。
 
 ## 2026-11-21 分诊结论与排期
 

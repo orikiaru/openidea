@@ -36,6 +36,8 @@ Redis 也单独测。开关是 `[Test] redis`。先起本机 Redis（`maxmemory 
 
 `TestHold` 的开关是 `[Test] hold`。要同时起 `ipcserver` 和 `redisserver`。看退出码，以及 `hold done bad=0`。
 
+Redis 迟到回包检查保留客户端 2 秒截止时间及上游 3 秒 BLPOP：先断言 BLPOP 在客户端超时且无回执，再提交同连接 PING；poll 队列输出 `hold redis late ping submitted` 后，夹具从独立连接向测试列表 LPUSH，释放上游 BLPOP，要求迟到回包先于 PONG 并检查 PING 成功。夹具还检查释放操作的 Redis 回执及提交标记，不依赖上游墙钟自然超时。
+
 `test_matrix.py --case all` 自动使用 CMake `--clean-first`；定向用 `--clean-build` 可主动清理后编译。`parallel_matrix.py` 的各隔离路始终传 `--clean-build`，同步时 Windows 强制重拷相同时间戳文件，WSL 通过校验和检测内容变化。两种入口的 `--define` 均传给对应平台。`python tools/run_regressions.py --list-cases` 无需启动服务即可列出全量和定向用例及其分类。测试用例名接受 `test-` 前缀，例如 `--case test-log-rotation` 和原有 `--case log-rotation` 等价，旧调用保持可用。
 
 只定向运行的入口为 `web-stop`、`mysql`、`registry-static`、`mysql-wake`、`blocking-wake`、`coro`、`empty`、`hold-blocking`、`hold-timer`、`hold-redis`、`clock-forward`、`clock-back`；三个 hold 子场景已包含在完整 hold，clock 注入通过 Linux `--clock-faults` 运行；`web-stop` 是 Windows 慢读停服诊断，运行 control、idle、stop 各两次，不进全量。全量列表从注册表排除这些明确列出的专项生成。

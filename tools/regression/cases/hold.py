@@ -143,7 +143,7 @@ def configure_hold_client(text):
     text = replace(text, "pull_ms", "60000")
     text = replace(text, "max_clients", "8")
     text = replace(text, "idle_ms", "200")
-    # Hold 的 Redis 迟到回包比超时晚 1 秒；后续 PING 的预算必须覆盖这段排队。
+    # 保留客户端的真实截止时间，BLPOP 在客户端超时后仍占同一连接的第一个回包位置。
     text = replace(text, "timeout_ms", "2000")
     return text
 
@@ -215,6 +215,7 @@ class HoldCase(Case):
         return text
 
     def prepare(self, ctx):
+        ctx.waiting_for_late_ping = ctx.mode == "hold" and ctx.scene in (None, "redis")
         if hold_environment(ctx):
             prepare_hold_environment(ctx)
 
@@ -267,11 +268,22 @@ class HoldCase(Case):
         return env
 
     def on_poll(self, ctx):
+        if ctx.waiting_for_late_ping:
+            lines = ctx.clientpath.read_text(encoding="utf-8", errors="replace").splitlines()
+            if "hold redis late ping submitted" in lines:
+                # PING 已提交。直接唤醒本用例 Redis 上的列表等待者，让迟到回包先于 PONG 返回。
+                with socket.create_connection(("127.0.0.1", ports.REDIS_PORT), timeout=2) as control:
+                    control.sendall(b"LPUSH hold-late release\r\n")
+                    with control.makefile("rb") as reader:
+                        reply = reader.readline(64)
+                    assert reply == b":1\r\n", ("release hold-late", reply)
+                ctx.waiting_for_late_ping = False
         if hold_environment(ctx):
             poll_registry_fault(ctx)
 
     def check(self, ctx):
         text, scene = ctx.text, ctx.scene
+        assert not ctx.waiting_for_late_ping, "missing late PING submission before Hold completed"
         serverpath = ctx.serverpath
         if ctx.scene:
             assert "hold scene=%s bad=0" % scene in text

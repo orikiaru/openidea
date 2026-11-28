@@ -454,7 +454,14 @@ OI::Coro::TaskResult<int> TestHold::CheckRedisLateReply(int32_t iRedisTimeoutMil
 	{
 		iBadLocal += 1;
 	}
-	iBadLocal += co_await CheckRedisPing("late ");
+	// 子协程先向 poll 提交 PING。随后在同一队列通知夹具，可以从独立连接释放前一条 BLPOP。
+	auto stLatePing = CheckRedisPing("late ");
+	OI::Net::Poll::GetInstance().PostOnLoop([](void*)
+	{
+		std::puts("hold redis late ping submitted");
+		std::fflush(stdout);
+	}, nullptr);
+	iBadLocal += co_await stLatePing;
 
 	iCpuBegin = std::clock();
 	iWallBegin = ::OI::Timer::SteadyMilliseconds();

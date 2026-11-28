@@ -23,22 +23,20 @@
 - 唤醒性能单线程专项：远程 Linux 的 100000 次串行空任务三轮平均分别为 13.590、13.840、13.800 微秒；真 MySQL 的 `mysql_direct_finish_to_resume` 为 1000 样本，p50/p95/p99 分别 15.241/25.457/32.247 微秒，逐段结果在 `st-wake-20261126-200353`。Windows ST 同一轮的串行空任务平均 39.265 微秒；独立 trace 的 `trace_total` p50/p95/p99 为 36.1/69.2/96.5 微秒。串行整链与独立打点采样分别记录，不将两者相减或混为同一测量。
 - Windows `web-stop` 单/多线程各做两轮 control、idle、stop：control 每轮完整接收 9437184 字节；idle 零退出后收到 RST；活跃响应停服每轮收到 8185 字节后 RST，诊断失败。结果位于 `.local/webstop-final-windows-mt`、`.local/webstop-final-windows-st`。这是已观察行为，停服是否应排空在途响应仍待定。
 
-## 全量（2026-11-28，TCP 停服会话回收）
+## 全量（2026-11-28，Redis 迟到回包夹具）
 
-受测基线为 `ec8ebfb` 加本轮工作树。四路 clean Release 普通全量通过，测试前后按归属清理均退出 0；表中耗时为矩阵墙钟时间。
+受测基线为 `1a0601e339fa72251026e7b1f6dd479c3af8c20c` 加本轮工作树修改。四路 clean Release 普通全量通过，测试前后按归属清理均退出 0；表中耗时为矩阵墙钟时间。
 
 | 平台 | 线程 | `all` | 矩阵耗时 |
 | --- | --- | --- | ---: |
-| Windows MSVC x64 Release | 多线程 | 25 通过、1 跳过 | 588.2 秒 |
-| Windows MSVC x64 Release | 单线程 | 25 通过、1 跳过 | 598.0 秒 |
-| WSL Ubuntu GCC 13 Release | 多线程 | 26/26 通过 | 415.8 秒 |
-| WSL Ubuntu GCC 13 Release | 单线程 | 26/26 通过 | 406.6 秒 |
+| Windows MSVC x64 Release | 多线程 | 25 通过、1 跳过 | 591.3 秒 |
+| Windows MSVC x64 Release | 单线程 | 25 通过、1 跳过 | 595.8 秒 |
+| WSL Ubuntu GCC 13 Release | 多线程 | 26/26 通过 | 415.5 秒 |
+| WSL Ubuntu GCC 13 Release | 单线程 | 26/26 通过 | 336.9 秒 |
 
-Windows 跳过 Unix 专属 `tcp-error-rearm`，本轮未选真 MySQL；WSL 两路真 MySQL、静态路由和矩阵的纯协程 ASan/UBSan 探针通过。CPU 均为 AMD Ryzen 7 9800X3D，Windows CIM 4700 MHz，WSL 采样 4699.902 MHz。Windows 结果在 `.local/session-shutdown-final-windows-{mt,st}`，WSL 在 `.local/tcp-shutdown-final-{mt,st}`。主树及四个隔离副本的 13 份改动源码和用例逐文件一致，去 CRLF 聚合 SHA-256 为 `bb60fab401dce6c38020c492dc239e0cea2320cd1248c1e12d8d662ed5ac686b`。
+Windows 跳过 Unix 专属 `tcp-error-rearm`，本轮未选真 MySQL；WSL 两路真 MySQL、静态路由及纯协程 ASan/UBSan 探针通过。CPU 均为 AMD Ryzen 7 9800X3D，Windows CIM 4700 MHz，WSL 采样 4699.902 MHz。结果分别在 `.local/redis-barrier-windows-mt/windows-mt`、`.local/redis-barrier-windows-st/windows-st`、`.local/verify-20261128-mt-fix/linux-mt`、`.local/redis-fixed-full-st/linux-st`。四路受测的两个修改测试文件统一 LF 摘要为 `d8db904dd77898d010d972d71e250910b45959e4e6beae531810eb242ea19531`。
 
-四路真实套接字停服探针分别在正常和初始化失败路径得到 `partial=1/0 live=0 removed=2 destroyed=1/2 eof=2 loop=0 bad=0`，验证活动会话、已逻辑关闭的会话、外部引用和对端 EOF；旧代码正常路径实测 `partial=1 live=1 removed=0 destroyed=0/0 eof=0 loop=-16 bad=1`，见 `.local/tcp-shutdown-old.log`。
-
-另在 WSL ST 运行真实 Hold，仅 `test_rpc_pending.cpp` 插桩、其余为 Release，与此前 LSan 报 22,624 字节/26 处的插桩范围相同。默认 LSan 加 Redis 时间线下 `hold done bad=0`、late ping 870 ms、两条命令相距 3.039 秒、退出 0，无 sanitizer 报告；同一二进制用 `ASAN_OPTIONS=fast_unwind_on_malloc=0:malloc_context_size=30` 深栈复验也通过，耗时 44.53 秒、late ping 937 ms、`hold done bad=0`、退出 0，无 ASan/UBSan/LSan 报告，前后清理均为 0。两份日志位于 `.local/tcp-shutdown-final-st/asan-hold.log` 和 `.local/tcp-shutdown-final-st/asan-deep-hold.log`。这关闭该复现中残留 26 处泄漏，不代表所有构建和场景均无泄漏。此前 Redis 超时原因仍未定位，见[条件待办](../todonext.md#hold-的-redis-late-ping-偶发超时)。
+四路均验证原 BLPOP 客户端超时、PING 已提交、迟到 PING 成功及 `hold done bad=0`。Windows MT/ST 的 PING 分别为 32/53 ms，WSL MT/ST 分别为 90/19 ms。回拨受控重演、历史观察与边界见[归档](fixed.md#2026-11-28-上游墙钟回拨造成-hold-回归假失败)。
 
 ## 收包额度与解码预算复验（2026-11-25 晚，历史记录）
 

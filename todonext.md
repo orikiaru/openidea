@@ -21,11 +21,15 @@
 
 ### hold 的 redis late ping 偶发超时
 
+11 月 28 日墙钟回拨可造成回归假失败，受控重演与夹具修正见[归档](docs/fixed.md#2026-11-28-上游墙钟回拨造成-hold-回归假失败)；当时三次失败没有同轮网络包，不能断定每次原因。以下历史证据保留；11 月 11 日原始超时仍待定位。
+
 - 历史：2026-11-11 Linux MT 的 BLPOP 3 秒在客户端 2 秒超时后，同连接 PING 偶发 `ok=0 status=1 reply_type=-1 wall_ms≈2010`、`hold done bad=1`；单独三次挂一次，无并行负载也出现，Windows/Linux ST 当时未见。正常约 900–1100ms；隔离诊断四次通过耗时 1040/910/844/849ms，后三次 MONITOR 显示同上游连接在 BLPOP 后约 3.01–3.08 秒执行 PING，**不能证明回包送达**。未找到原失败日志、未抓到失败时间线。
-- 本次较早 WSL MT 快照再次观察到 2005 ms 超时，日志在本机 `.local/hosted-final-nov28-mt/linux-mt/mt-tests.log`；随后定向复测 1074 ms 成功。根因仍未查明，等待失败时序定位，定向通过不能关闭该项。
-- 本轮 WSL ST 局部 sanitizer Hold 前两次分别 2001/2013 ms 超时，未采到同轮 Redis 时间线；相同二进制终轮 970 ms 通过，MONITOR 显示 BLPOP 后约 3.008 秒收到 PING。终轮上游执行不能证明前两次回包到达，根因仍待定位，见[当时测试记录](https://github.com/orikiaru/openidea/blob/ec8ebfb/docs/lasttesting.md#全量2026-11-28定时器释放与借用约束)。
-- 随后同插桩范围的 WSL ST Hold 通过，late ping 870 ms，Redis 时间线中两条命令相距 3.039 秒；这不能解释此前失败，也不能关闭本项。
-- 静态核对：超时项仍留队认领自己的回包、断连按会话清理，FIFO 与 `m_iSwept` 账目自洽，未确认旧回复串位；**永不回包仍可能永久占用 `max_pending`**。延期：根因未证，复跑通过不能关闭，也不先放宽时间预算。
+- 11 月 28 日 WSL MT 快照观察到 2005 ms 超时，日志在本机 `.local/hosted-final-nov28-mt/linux-mt/mt-tests.log`；随后定向复测 1074 ms 成功。
+- 当日 WSL ST 局部 sanitizer Hold 前两次分别 2001/2013 ms 超时，未采到同轮 Redis 时间线；相同二进制终轮 970 ms 通过，MONITOR 显示 BLPOP 后约 3.008 秒收到 PING，不能证明前两次回包到达，见[当时测试记录](https://github.com/orikiaru/openidea/blob/ec8ebfb/docs/lasttesting.md#全量2026-11-28定时器释放与借用约束)。这三次失败缺少同轮网络包，尚不能逐一归因。
+- 后续同插桩范围的 WSL ST Hold 通过，late ping 870 ms，Redis 时间线中两条命令相距 3.039 秒。
+- 后续 WSL ST 单 TU 插桩使用原 2000 ms 超时、3 秒 BLPOP，未启用 MONITOR；两段本机 TCP 内核时间以客户端 BLPOP 为零点：上游 BLPOP +0.050 ms，客户端 PING +2149.510 ms、代理发往上游 +2149.593 ms，上游空回执及 PONG +3089.525 ms、代理发客户端 +3089.610 ms，业务 PING 成功，耗时 940 ms。这是正常样本。
+- 静态核对：超时项仍留队认领自己的回包、断连按会话清理，FIFO 与 `m_iSwept` 账目自洽，未确认旧回复串位。
+- **独立延期：永不回包仍可能永久占用 `max_pending`**。该风险与回归夹具调整分别跟踪，尚未修复。
 - 复现按 [测试规程](<docs/testing.md>) 的单项/清理步骤运行 `--case hold-redis`，指定 `--artifacts` 与 `--redis-timeline`。保留结果、各进程输出、Redis 时间线及前后清理结果，记录平台、线程、构建版本、Redis 程序、端口偏移、失败轮次、退出码、客户端超时/耗时、PING 状态/类型。
 - 对照 PING/BLPOP 执行时间与上游地址；再抓代理/客户端收发时刻，区分晚到、丢失、错误归属，脱敏且不录完整请求。提级/关闭：复现确认根因后修复，以原失败场景及规定平台/线程模式验证；不能复现就继续观察，不以一次通过关闭，不吞失败或放宽断言。
 

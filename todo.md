@@ -18,7 +18,7 @@ Windows 前置诊断偶发空输出待定位：11 月 26 日旧版 `ipcclient --
 
 另一次 Windows ST Web 小发送队列业务通过后，webserver 优雅停服超过 3 秒；子场景进程末尾日志未保留，原因待定位。同二进制定向 Web 和完整回归复测通过不能关闭此项；这与上面的在途响应截断合同是不同观测，不推断为同一根因。见[本轮测试记录](docs/lasttesting.md#全量2026-11-28原会话上下文调用)。
 
-Windows 清理拒绝继续等失败瞬间的占用快照；Redis late ping 已在较早 WSL MT 快照观察到，等待失败时序定位，见[原条目](todonext.md#hold-的-redis-late-ping-偶发超时)。已验收部分见[归档](docs/fixed.md#2026-11-28-待办归档)。
+Windows 清理拒绝继续等失败瞬间的占用快照；Redis late ping 的历史未证实问题与永不回包风险见[原条目](todonext.md#hold-的-redis-late-ping-偶发超时)，墙钟回拨重演及夹具修正见[归档](docs/fixed.md#2026-11-28-上游墙钟回拨造成-hold-回归假失败)。已验收部分见[待办归档](docs/fixed.md#2026-11-28-待办归档)。
 
 ### 后续：通配监听的主动注册与客户端选址
 
