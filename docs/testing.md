@@ -38,6 +38,8 @@ Redis 也单独测。开关是 `[Test] redis`。先起本机 Redis（`maxmemory 
 
 Redis 迟到回包检查保留客户端 2 秒截止时间及上游 3 秒 BLPOP：先断言 BLPOP 在客户端超时且无回执，再提交同连接 PING；poll 队列输出 `hold redis late ping submitted` 后，夹具从独立连接向测试列表 LPUSH，释放上游 BLPOP，要求迟到回包先于 PONG 并检查 PING 成功。夹具还检查释放操作的 Redis 回执及提交标记，不依赖上游墙钟自然超时。
 
+`redis-silent-upstream` 使用真实 Redis 单连接 `BLPOP 0`，观察阻塞客户端并验证原请求超时、配对项清空、旧上游连接消失，后续 INCR 恰执行一次；另核对共享连接仍有活请求时保留该请求，以及下游因额度停读后断连时通过背压超时释放上游、后续写入恰执行一次。
+
 `test_matrix.py --case all` 自动使用 CMake `--clean-first`；定向用 `--clean-build` 可主动清理后编译。`parallel_matrix.py` 的各隔离路始终传 `--clean-build`，同步时 Windows 强制重拷相同时间戳文件，WSL 通过校验和检测内容变化。两种入口的 `--define` 均传给对应平台。`python tools/run_regressions.py --list-cases` 无需启动服务即可列出全量和定向用例及其分类。测试用例名接受 `test-` 前缀，例如 `--case test-log-rotation` 和原有 `--case log-rotation` 等价，旧调用保持可用。
 
 只定向运行的入口为 `web-stop`、`mysql`、`registry-static`、`mysql-wake`、`blocking-wake`、`coro`、`empty`、`hold-blocking`、`hold-timer`、`hold-redis`、`clock-forward`、`clock-back`；三个 hold 子场景已包含在完整 hold，clock 注入通过 Linux `--clock-faults` 运行；`web-stop` 是 Windows 慢读停服诊断，运行 control、idle、stop 各两次，不进全量。全量列表从注册表排除这些明确列出的专项生成。
@@ -63,7 +65,7 @@ Redis 迟到回包检查保留客户端 2 秒截止时间及上游 3 秒 BLPOP�
 
 - Windows 原生 MSVC x64 Release、Linux WSL GCC 13，各运行多线程 MT 和单线程 ST，共四组。
 - ST/MT 只切换 ipcclient、ipcserver；logd 固定多线程，redisserver/registry 按各自配置单线程。
-- `all` 包含 26 项：echo、reset、registry、rpc-ingress、tcp-error-rearm、tcp-close-reclaim、log-rotation、log、log-backpressure、log-contract、disk-full、redis、redis-limit、redis-shutdown、redis-queue-timeout、redis-backpressure-bytes、redis-backpressure-count、redis-fairness、hold、multi、local、udp、rpc-admission-count、rpc-admission-bytes、web、web-coro。`local` 使用静态实例配置，`multi` 使用动态注册。数据库场景需另传 `--mysqld`。
+- `all` 包含 27 项：echo、reset、registry、rpc-ingress、tcp-error-rearm、tcp-close-reclaim、log-rotation、log、log-backpressure、log-contract、disk-full、redis、redis-limit、redis-shutdown、redis-queue-timeout、redis-silent-upstream、redis-backpressure-bytes、redis-backpressure-count、redis-fairness、hold、multi、local、udp、rpc-admission-count、rpc-admission-bytes、web、web-coro。`local` 使用静态实例配置，`multi` 使用动态注册。数据库场景需另传 `--mysqld`。
 - Linux 全量默认运行纯协程 ASan/UBSan 探针；定向矩阵可用 `--asan` 显式运行，探针和其编译到的头文件受插桩，已有静态库不因此重编。探针核对具名值捕获在创建作用域结束及挂起后保持有效，异常完成后调用方观察异常、执行一次且最后引用释放一次。Linux 可额外运行 clock-forward、clock-back；校时故障只影响测试子进程，绝不调整宿主机时钟。
 - 必须全部返回 0；不能用删除断言、扩大超时、提高容量或重试掩盖失败。偶发失败保留日志，记录复测结果及根因是否确认。 Windows 单线程 admission 的一次旧产物崩溃及证据边界见 [故障记录](windows-st-admission-20261121.md)。
 - 本次源码正在变化时不要声称覆盖了最新版本；核对结果目录的 environment.json、Git HEAD、diff 摘要后再报告。

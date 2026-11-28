@@ -67,13 +67,41 @@ static OI::Coro::Task RedisQueueTimeoutRegression()
 		const auto stStart = std::chrono::steady_clock::now();
 		auto stResult = OI::Redis::CallRedisSync({"BLPOP", "oi-queue-timeout-regression", "2"});
 		const auto iElapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - stStart).count();
-		const bool bGood = stResult.iStatus == OI::Redis::RedisStatus::Timeout && stResult.GetRet() == OI_ERR_TIMEOUT && iElapsed < 1000 && OI::Redis::RedisClient::GetInstance().PendingCount() == 1;
-		LOG_TRACE("redis queue timeout elapsed=%lld bad=%d", static_cast<long long>(iElapsed), bGood ? 0 : 1);
+		const bool bTimedOut = stResult.iStatus == OI::Redis::RedisStatus::Timeout && stResult.GetRet() == OI_ERR_TIMEOUT && !stResult.pReply;
+		const size_t iPending = OI::Redis::RedisClient::GetInstance().PendingCount();
+		const bool bGood = bTimedOut && iElapsed < 1000 && iPending == 0;
+		LOG_TRACE("redis queue timeout elapsed=%lld code=%d pending=%zu bad=%d", static_cast<long long>(iElapsed), stResult.GetRet(), iPending, bGood ? 0 : 1);
 		fflush(stdout);
 		TestBoard::GetInstance().Done(bGood ? 0 : 1);
 		co_return;
 	});
 	co_return;
+}
+
+static OI::Coro::Task RedisSilentUpstreamRegression()
+{
+	auto& stClient = OI::Redis::RedisClient::GetInstance();
+	const sid_t iOriginalSid = stClient.ConnectedSid();
+	const auto stBlocked = co_await OI::Redis::CallRedis({"BLPOP", "oi:silent:empty", "0"});
+	const bool bTimedOut = stBlocked.GetRet() == OI_ERR_TIMEOUT && stBlocked.bTimeout && !stBlocked.pReply;
+
+	const int64_t iDeadline = OI::Timer::SteadyMilliseconds() + 5000;
+	while (OI::Timer::SteadyMilliseconds() < iDeadline)
+	{
+		if (stClient.PendingCount() == 0 && stClient.IsConnect() && stClient.ConnectedSid() != iOriginalSid)
+		{
+			break;
+		}
+		co_await OI::Coro::yield(20);
+	}
+	const size_t iPending = stClient.PendingCount();
+	const auto stNext = co_await OI::Redis::CallRedis({"INCR", "oi:silent:next"});
+	const bool bWritten = stNext.GetRet() == OI_OK && IntIs(stNext, 1);
+	const bool bPassed = bTimedOut && iPending == 0 && bWritten;
+	LOG_TRACE("redis silent upstream timeout=%d pending=%zu next_code=%d written=%d bad=%d",
+	    bTimedOut, iPending, stNext.GetRet(), bWritten, !bPassed);
+	std::fflush(stdout);
+	TestBoard::GetInstance().Done(bPassed ? 0 : 1);
 }
 
 static OI::Coro::Task RedisShutdownRegression()
@@ -328,6 +356,13 @@ OI::Coro::Task TestRedis::Pump()
 
 	bool bShutdown = false, bPressure = false, bOversized = false, bFairness = false;
 	bool bQueueTimeout = false;
+	bool bSilentUpstream = false;
+	TryGetConfig("Regression.redis_silent_upstream", bSilentUpstream);
+	if (bSilentUpstream)
+	{
+		co_await RedisSilentUpstreamRegression();
+		co_return;
+	}
 	TryGetConfig("Regression.redis_queue_timeout", bQueueTimeout);
 	if (bQueueTimeout)
 	{

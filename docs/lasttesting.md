@@ -23,20 +23,22 @@
 - 唤醒性能单线程专项：远程 Linux 的 100000 次串行空任务三轮平均分别为 13.590、13.840、13.800 微秒；真 MySQL 的 `mysql_direct_finish_to_resume` 为 1000 样本，p50/p95/p99 分别 15.241/25.457/32.247 微秒，逐段结果在 `st-wake-20261126-200353`。Windows ST 同一轮的串行空任务平均 39.265 微秒；独立 trace 的 `trace_total` p50/p95/p99 为 36.1/69.2/96.5 微秒。串行整链与独立打点采样分别记录，不将两者相减或混为同一测量。
 - Windows `web-stop` 单/多线程各做两轮 control、idle、stop：control 每轮完整接收 9437184 字节；idle 零退出后收到 RST；活跃响应停服每轮收到 8185 字节后 RST，诊断失败。结果位于 `.local/webstop-final-windows-mt`、`.local/webstop-final-windows-st`。这是已观察行为，停服是否应排空在途响应仍待定。
 
-## 全量（2026-11-28，Redis 迟到回包夹具）
+## 全量（2026-11-28，Redis 永不回包）
 
-受测基线为 `1a0601e339fa72251026e7b1f6dd479c3af8c20c` 加本轮工作树修改。四路 clean Release 普通全量通过，测试前后按归属清理均退出 0；表中耗时为矩阵墙钟时间。
+受测基线 `295ebefbd376f723ff0b17e7f60ee6d53f8e05a5` 加工作区改动；四个最终副本的八个相关源码、配置和测试文件统一 LF 聚合 SHA-256 为 `e3a8a910eaeb03e604c4f9dd4455040a667150cc6711f62cb1b28771bcea8ffc`。四路 Release 全量通过，前后归属清理均退出 0。Windows 使用隔离 lane 的 clean 构建与原生 Redis 8.10.3；WSL 使用本机 Ubuntu、GCC 13。Windows 与 WSL 位于同一 AMD Ryzen 7 9800X3D 8 核机器，测试后 Windows CIM 为 4700 MHz、WSL `/proc/cpuinfo` 为 4699.902 MHz。
 
-| 平台 | 线程 | `all` | 矩阵耗时 |
+| 平台 | 线程 | `all` | 耗时 |
 | --- | --- | --- | ---: |
-| Windows MSVC x64 Release | 多线程 | 25 通过、1 跳过 | 591.3 秒 |
-| Windows MSVC x64 Release | 单线程 | 25 通过、1 跳过 | 595.8 秒 |
-| WSL Ubuntu GCC 13 Release | 多线程 | 26/26 通过 | 415.5 秒 |
-| WSL Ubuntu GCC 13 Release | 单线程 | 26/26 通过 | 336.9 秒 |
+| Windows MSVC x64 Release | 多线程 | 26 通过、1 跳过 | 549.8 秒 |
+| Windows MSVC x64 Release | 单线程 | 26 通过、1 跳过 | 558.7 秒 |
+| WSL Ubuntu GCC 13 Release | 多线程 | 27/27 通过 | 385.8 秒 |
+| WSL Ubuntu GCC 13 Release | 单线程 | 27/27 通过 | 约 310 秒 |
 
-Windows 跳过 Unix 专属 `tcp-error-rearm`，本轮未选真 MySQL；WSL 两路真 MySQL、静态路由及纯协程 ASan/UBSan 探针通过。CPU 均为 AMD Ryzen 7 9800X3D，Windows CIM 4700 MHz，WSL 采样 4699.902 MHz。结果分别在 `.local/redis-barrier-windows-mt/windows-mt`、`.local/redis-barrier-windows-st/windows-st`、`.local/verify-20261128-mt-fix/linux-mt`、`.local/redis-fixed-full-st/linux-st`。四路受测的两个修改测试文件统一 LF 摘要为 `d8db904dd77898d010d972d71e250910b45959e4e6beae531810eb242ea19531`。
+Windows 跳过 Unix 专属 `tcp-error-rearm`，未选真 MySQL；WSL 两路真 MySQL、静态注册与纯协程 ASan/UBSan 均通过。Windows 结果为 `.local/redis-silent-v3-windows-mt/windows-mt`、`.local/redis-silent-v3-windows-st/windows-st`；WSL MT 为 `.local/redis-silent-final-linux-mt-v3/linux-mt`，ST 为本机 `redis-final-st-v3`。WSL ST 耗时为环境记录到 summary 的近似时间，不是整条命令计时。全仓 clang-format 18.1.8 检查 236 文件通过。
 
-四路均验证原 BLPOP 客户端超时、PING 已提交、迟到 PING 成功及 `hold done bad=0`。Windows MT/ST 的 PING 分别为 32/53 ms，WSL MT/ST 分别为 90/19 ms。回拨受控重演、历史观察与边界见[归档](fixed.md#2026-11-28-上游墙钟回拨造成-hold-回归假失败)。
+四路真实 Redis 新场景均检查原 BLPOP 超时、配对项释放和旧上游消失，后续 INCR 恰执行一次；同时核对共享上游仍有活请求、停读后断连与后续写入各自的结果。Windows MT/ST 目标场景业务日志分别为 6.34/7.19 秒；短超时分别输出 `elapsed=201/125 code=-2 pending=0 bad=0`。WSL MT/ST 短超时分别为 `elapsed=199/100 code=-2 pending=0 bad=0`。额外 WSL ST 的 `max_pending=2`、1500 ms 客户端超时从观察到 BLPOP 阻塞到观察旧连接消失约 3.023 秒，后续 INCR 恰执行一次；WSL 单线程和多线程各用 SIGSTOP 暂停全 Redis 进程约 1704 ms，暂停期间已抓到 INCR 通过新上游 TCP 发出，恢复后 GET=1，且观察到 Timeout、pending=0 和不同的新旧连接源端口。
+
+阶段结果保留：Windows 首轮新探针两路在停读断连检查等待 Redis `qbuf=26` 时失败，虽已观察代理 `pending=2 bytes=70`，未记录当时实际 qbuf，不能断定当轮失败根因；随后改为逐步确认真实 BLPOP、代理停读及执行计数，不再依赖 Redis 内部查询缓冲长度，定向两路通过。v2 全量 Windows MT 的旧队列超时用例仍要求 `pending=1`，输出 `elapsed=202 bad=1`；WSL MT v2 同一旧断言输出 `elapsed=199 bad=1`；更早一次测试还曾传错 Redis 可执行文件路径。修正用例为满额超时后 `pending=0` 后 v3 两路通过；复现前后数据见[修复记录](fixed.md#2026-11-28-redis-永不回包与代理停读)。v2 Windows ST 的 `rpc-ingress` 在原 0.39 秒残帧截止断言失败，日志未记录实际耗时，v3 原阈值通过不证明其根因；首轮与 v2 记录保存在 `.local/redis-silent-final-windows-{mt,st}` 和 `.local/redis-silent-v2-windows-{mt,st}`。
 
 ## 收包额度与解码预算复验（2026-11-25 晚，历史记录）
 

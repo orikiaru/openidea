@@ -50,7 +50,7 @@ logd 的 `[Log] max_pending_bytes` 默认 64MiB，所有日志级别共享，包
 
 定向用例 `python3 tools/run_regressions.py --case log-contract` 停止真实 logd 并观察客户端断线，由 TestLog 经格式化入口逐条发送带序号日志，直到 4096 字节待发额度返回 `OI_ERR_BUSY`；随后重启 logd，检查所有调用返回码、stdout 中成功和拒绝的序号，以及最终文件中成功序号按顺序各出现一次、拒绝序号不出现、恢复后的末条日志出现一次。它不覆盖活动会话发送失败的竞态，也不保证已接纳日志在任意时刻断电或断连后送达。
 
-`redis` 是连 `redisserver` 的客户端，类型在 `OI::Redis`，字节是 RESP，不进 proto。一条连接上的命令按发送顺序对回包。超时后这条命令仍留在队列里，等它自己的回包来认领，避免后面的应答串位。回包如果再也没来，而连接还在，后面的命令会一直顶在它后面。超时单位是毫秒，来自 `RedisClient.timeout_ms`，由 200 毫秒的周期定时器扫描。先到的那个算数。`RedisResult.iStatus` 区分 Ok、Timeout、Disconnected、InvalidArgument、SendFailed、ServerError、ProtocolError、Busy；`bTimeout` 仅在真正超时时为真。错误回执仍保留在共享 `pReply` 中，`if (result)` 只对 Ok 成立。
+`redis` 是连 `redisserver` 的客户端，类型在 `OI::Redis`，字节是 RESP，不进 proto。一条连接上的命令按发送顺序对回包。超时后这条命令仍留在队列里，等它自己的回包来认领，避免后面的应答串位。如果所有在途项均已超时，队列满额时关闭该会话；未满额时从最老队首的截止时间起再等待一个超时周期，仍无回包则关闭。关闭后清理配对项并重连，不自动重放命令。超时单位是毫秒，来自 `RedisClient.timeout_ms`，由 200 毫秒的周期定时器扫描。先到的那个算数。`RedisResult.iStatus` 区分 Ok、Timeout、Disconnected、InvalidArgument、SendFailed、ServerError、ProtocolError、Busy；`bTimeout` 仅在真正超时时为真。错误回执仍保留在共享 `pReply` 中，`if (result)` 只对 Ok 成立。
 
 标准命令包含 `oi_redis_cmd.h`；只用原生客户端则包含 `oi_redis.h`，两个入口不循环包含。常用命令不再返回 hiredis 回执：`int32_t iRet = co_await RedisGet("key", stOutput)`，`co_await RedisSet("key", stValue)`。输出为 `std::string` 时直接接收二进制字符串，为 rpcdata 时按模板类型反序列化。写入 rpcdata 使用其现有二进制序列化，不增加额外包头；读写双方须约定同一数据类型，不能靠字节自动推断协议类型。key 和 hash field 均为 `std::string`，支持内嵌 NUL。返回非 0 状态码时不覆盖原输出，数组/字典整份解码成功才提交。内存分配失败或自定义 rpcdata 抛出的其他 C++ 异常仍可传播；自定义输出类型的最终移动赋值应保证不抛异常，不承诺对任意抛异常赋值做事务回滚。
 
@@ -109,7 +109,7 @@ if (iRangeRet != OI_OK)
 
 原生 RedisCall 仍只允许 await 一次，重用在发送前抛 logic_error；标准命令返回 `TaskResult<int32_t>`，可共享等待，命令只执行一次。输入在调用返回前已拷贝/序列化；输出对象须活到任务完成。任务副本不代表输出对象所有权，不能在完成前销毁输出，也不能把同一输出用于同时执行的不同请求。
 
-`RedisClient.max_pending` 默认 65536，包含已超时但尚未收到回执的配对项，满后返回 Busy；不会自动重试或重放写操作。超时不等于命令未执行，应用不能无条件重试 INCR、LPUSH 等写操作。
+`RedisClient.max_pending` 默认 65536，包含已超时但尚未收到回执的配对项，满后返回 Busy；全部在途项超时且满额时扫描会关闭会话、释放配对项并重连。重连窗口内请求可能失败；不会自动重试或重放写操作。超时不等于命令未执行，应用不能无条件重试 INCR、LPUSH 等写操作。
 
 语义依据：[GET](https://redis.io/docs/latest/commands/get/)、[ZADD](https://redis.io/docs/latest/commands/zadd/)、[ZRANGE](https://redis.io/docs/latest/commands/zrange/)。
 
@@ -151,7 +151,7 @@ PB 每个字段只有一条 `uint32 index + uint32 bytesize + payload`，整数�
 
 HTTP 使用独立额度：客户端 `kMaxHeader + kMaxBody`（64 KiB 头部加 8 MiB 正文），不跟随普通 TCP/RPC 的接收默认值；普通缓冲正文既有 8 MiB 限制不变，服务端也保留自己的头部/正文限制。流式正文另按其接口处理，见 [HTTP](cbaselib/http.md)。
 
-Redis 超时扫描直接运行在 poll 的 200ms 周期计时器上，工人上调用同步接口不会堵住这次扫描。超时项仍保留到对应回执或断连，防止响应串位。`--case redis-queue-timeout` 通过现有 TestRedis 的 `[Regression] redis_queue_timeout` 开关复测；`--case rpc-ingress` 注入超大声明、残包、滴流和合法边界分片后，再运行现有回声负载。这两项已纳入 `--case all`。
+Redis 超时扫描直接运行在 poll 的 200ms 周期计时器上，工人上调用同步接口不会堵住这次扫描。超时项先保留到对应回执或断连，防止响应串位；全部超时后按满额或老队首额外一个超时周期的条件关闭会话，避免永久占满。`--case redis-queue-timeout` 通过现有 TestRedis 的 `[Regression] redis_queue_timeout` 开关复测；`--case rpc-ingress` 注入超大声明、残包、滴流和合法边界分片后，再运行现有回声负载。这两项已纳入 `--case all`。
 
 各网络组件配置段可设置 `max_send_queue_bytes`，默认每条连接 67108864（64MiB），配置必须为正数。计数包括会话和通道内尚未交给操作系统的字节，缓冲移动不恢复额度，实际写出才恢复。不是整个进程 RSS 上限，也不包含内核缓冲；大于配置上限的单条消息同样被拒绝，需要按业务大小调整配置。
 
@@ -163,7 +163,7 @@ HTTP 客户端忽略临时 1xx 响应并继续读最终响应（最多 16 个，
 
 客户端建连和服务地址切换统一在 poll 线程执行。`StartClient()` 调用即发起非阻塞连接，返回可等待对象；忽略对象为异步启动，`co_await StartClient()` 等结果（成功为 `OI_OK`，失败、地址切换或停止入口时返回对应错误码）。没有同步布尔开关。已有连接时成功，建连中的并发调用共享同一代连接；旧代次迟到的成功或失败不能改变当前状态。等待不占线程，管理器须覆盖网络操作生命周期。
 
-Redis 入队、发送、解析和断连处理都在 poll 线程，等待项与实际发送使用同一个 sid；收包必须携带 sid，旧会话的数据直接丢弃。新连接会先结束旧等待再重建解析器。注册发现走标准 RPC，调用号和会话号共同匹配回包；发送失败、超时和断连独立完成对应调用，不因单条超时重置连接。
+Redis 入队、发送、解析和断连处理都在 poll 线程，等待项与实际发送使用同一个 sid；收包必须携带 sid，旧会话的数据直接丢弃。新连接会先结束旧等待再重建解析器。Redis 单条超时并不立即重置连接；全部在途项超时后按上述条件关闭会话。注册发现走标准 RPC，调用号和会话号共同匹配回包；发送失败、超时和断连独立完成对应调用，不因单条超时重置连接。
 
 二进制 bool 字段只接受字节 0 和 1，其他值抛 ParserException，保留输出值及读取位置；普通流和字段格式都做相同校验。HTTP 在完成、失败或超时时先释放请求和原始响应缓冲容量，再唤醒调用方；晚到的超时仅持有轻量状态，不保留大包。
 
@@ -171,7 +171,7 @@ Redis 入队、发送、解析和断连处理都在 poll 线程，等待项与�
 
 正常停服和初始化失败收尾都会在 poll 线程、当前回调退出后关闭框架接管的已建立 TCP 会话；正常停服先执行已有停止回调。清理移除 sid、释放通道持有的会话引用，并由协议层关闭残帧计时器；逻辑上已关闭但通道尚未物理回收的会话也会收尾。外部仍持有的引用到其最终释放时才销毁对象；仅借用的 watch 保持原有归属。
 
-redisserver 的 `[Redis] max_pending_bytes`（默认 64MiB）和 `max_pending_commands`（默认 65536）按每条上游连接计费，字节数包含完整 RESP 请求；收到回执或上游断连时归还额度，不因客户端超时而提前归还。任一额度不足就保留未发送命令并暂停该下游读取；两项都降到各自限额一半后恢复，并先处理已有输入缓冲。恢复通过 `Poll::PostOnLoop` 排到后续事件循环，不再依赖时间轮；每轮按等待队列轮转，每个会话最多转发一条命令，未处理完的排队尾。额度不足的大请求保留队首，避免被小请求持续挤占；新到请求不能越过已有等待者。单条命令超过字节限额会关闭下游连接，解析长度时即拒绝，不能等待一个永远凑不齐的额度；格式错误或超限时记一条 `redisserver rejects malformed or oversized command sid=... limit=...` 错误日志。这是请求积压上限，并非进程 RSS 上限：分配器容量、下游输入缓冲、内核缓冲及响应内存另计。
+redisserver 的 `[Redis] max_pending_bytes`（默认 64MiB）和 `max_pending_commands`（默认 65536）按每条上游连接计费，字节数包含完整 RESP 请求；收到回执或上游断连时归还额度，不因客户端超时而提前归还。任一额度不足就保留未发送命令并暂停该下游读取；两项都降到各自限额一半后恢复，并先处理已有输入缓冲。恢复通过 `Poll::PostOnLoop` 排到后续事件循环，不再依赖时间轮；每轮按等待队列轮转，每个会话最多转发一条命令，未处理完的排队尾。额度不足的大请求保留队首，避免被小请求持续挤占；新到请求不能越过已有等待者。单条命令超过字节限额会关闭下游连接，解析长度时即拒绝，不能等待一个永远凑不齐的额度；格式错误或超限时记一条 `redisserver rejects malformed or oversized command sid=... limit=...` 错误日志。当上游在途命令的下游会话均已失效时，代理释放旧上游并重连；停读可能使 FIN 暂时不可见，存在下游因额度暂停且上游持续无回执达到 `[Redis] backpressure_timeout_ms`（默认 30000，必须为正）时，单线程秒更新关闭已发命令的下游会话并重建上游，未发送的等待者由额度归还唤醒。已发送命令不重放，断连和短暂重连期间调用可能失败；写操作是否执行仍须由业务确认。这是请求积压上限，并非进程 RSS 上限：分配器容量、下游输入缓冲、内核缓冲及响应内存另计。
 
 复测使用 `python3 tools/run_regressions.py --case redis-shutdown`、`redis-backpressure-bytes`、`redis-backpressure-count`；用例都在现有 TestRedis，通过临时配置的 `[Regression] redis_shutdown / redis_pressure / redis_oversized` 启用。停服测试在同步等待时发送 SIGTERM；背压测试暂停并恢复本机 Redis，检查限额、内存增量及 64 条大响应逐条配对，还验证超大命令拒绝后的重连。`--case all` 包含这三项，需在两种线程模式分别运行。
 

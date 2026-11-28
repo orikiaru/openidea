@@ -14,6 +14,7 @@
 #include <cstring>
 #include <limits>
 #include <algorithm>
+#include <utility>
 
 namespace
 {
@@ -217,6 +218,11 @@ void OnReply(redisAsyncContext*, void* pReply, void* pPriv)
 	const sid_t iSessionIdLocal = pLink->vPending.front().iSessionId;
 	// 先归还额度，恢复读取延后到下一轮，避免在 hiredis 回调里重入解析。
 	RedisServer::GetInstance().ReleaseCredit(pLink);
+	if (iSessionIdLocal == INVALID_SID)
+	{
+		freeReplyObject(pReply);
+		return;
+	}
 	// 单线程进程，回包缓冲复用一块，不必每条回执分配。
 	static ::OI::Base::Bytes stOutput;
 	stOutput.Clear();
@@ -251,6 +257,10 @@ void OnConnect(redisAsyncContext* pCharacter, int iStatus)
 void OnDisconnect(const redisAsyncContext* pCharacter, int iStatus)
 {
 	RedisLink* pLink = (RedisLink*)pCharacter->data;
+	if (pLink->pAsyncContext != pCharacter)
+	{
+		return;
+	}
 	// 在 hiredis 释放 context 前保留原始原因；日志失败不能阻止重连。
 	const OI::Log::DiagnosticText stReason(pCharacter->c.errstr);
 	const OI::Log::DiagnosticText stHost(pCharacter->c.tcp.host ? pCharacter->c.tcp.host : "unknown");
@@ -305,6 +315,11 @@ int32_t RedisServer::Init()
 	int64_t iMaxCommands = static_cast<int64_t>(m_iMaxPendingCommands);
 	TryGetConfig("Redis.max_pending_bytes", iMaxBytes);
 	TryGetConfig("Redis.max_pending_commands", iMaxCommands);
+	TryGetConfig("Redis.backpressure_timeout_ms", m_iBackpressureTimeoutMilliseconds);
+	if (m_iBackpressureTimeoutMilliseconds <= 0)
+	{
+		return OI_ERR_INVALID_ARGUMENT;
+	}
 	if (iMaxBytes < 64 || static_cast<uint64_t>(iMaxBytes) > (std::numeric_limits<size_t>::max)() || iMaxCommands < 1 || static_cast<uint64_t>(iMaxCommands) > (std::numeric_limits<size_t>::max)())
 	{
 		return OI_ERR_FAIL;
@@ -346,12 +361,69 @@ void RedisServer::OnAddSession(::OI::Net::Session* pSession)
 
 void RedisServer::OnDelSession(const ::OI::Net::Session* pSession)
 {
+	const sid_t iSid = pSession->GetSessionID();
+	const int32_t iLink = static_cast<const RedisServerSession*>(pSession)->LinkIndex();
+	if (static_cast<size_t>(iLink) < m_vLinks.size())
+	{
+		auto& stLink = m_vLinks[iLink];
+		stLink.vPaused.erase(iSid);
+		std::erase(stLink.vReady, iSid);
+		for (auto& stPending : stLink.vPending)
+		{
+			if (stPending.iSessionId == iSid)
+			{
+				stPending.iSessionId = INVALID_SID;
+				++stLink.iAbandoned;
+			}
+		}
+		if (stLink.AllRequestsAbandoned() && !::OI::Thread::ThreadPool::GetInstance().StopRequested())
+		{
+			ResetLink(stLink);
+		}
+	}
+	LOG_TRACE("RedisServer::OnDelSession sid=%d", iSid);
+}
+
+// 仅从下游事件或秒更新调用，不能在 hiredis 正处理该连接的回调里释放它。
+void RedisServer::ResetLink(RedisLink& stLink)
+{
+	auto* pOld = std::exchange(stLink.pAsyncContext, nullptr);
+	redisAsyncFree(pOld); // 逐条以空回执触发 OnReply，归还旧命令的额度。
+	Open(&stLink);
+}
+
+OI::Coro::Task RedisServer::OnSecondUpdate(time_t)
+{
+	const int64_t iNow = OI::Timer::SteadyMilliseconds();
 	for (auto& stLink : m_vLinks)
 	{
-		stLink.vPaused.erase(pSession->GetSessionID());
-		std::erase(stLink.vReady, pSession->GetSessionID());
+		if (!stLink.pAsyncContext || stLink.vPending.empty())
+		{
+			continue;
+		}
+		if (stLink.AllRequestsAbandoned())
+		{
+			ResetLink(stLink);
+			continue;
+		}
+		if (stLink.vPaused.empty() || iNow - stLink.iLastProgressMilliseconds < m_iBackpressureTimeoutMilliseconds)
+		{
+			continue;
+		}
+		// 停读后可能看不到下游 FIN。持续背压且没有回执时，结束已发送命令的会话；
+		// 仅排队等额度的其他会话仍由 ReleaseCredit 唤醒。
+		LOG_ERROR("redis upstream stalled link=%d pending=%zu paused=%zu idle_ms=%lld", stLink.iIndex,
+		    stLink.vPending.size(), stLink.vPaused.size(), static_cast<long long>(iNow - stLink.iLastProgressMilliseconds));
+		for (const auto& stPending : stLink.vPending)
+		{
+			if (stPending.iSessionId != INVALID_SID)
+			{
+				CloseSession(stPending.iSessionId);
+			}
+		}
+		ResetLink(stLink);
 	}
-	LOG_TRACE("RedisServer::OnDelSession sid=%d", pSession->GetSessionID());
+	co_return;
 }
 
 void RedisServer::Open(RedisLink* pLink)
@@ -404,6 +476,10 @@ void RedisServer::ArmReconnect(RedisLink* pLink)
 void RedisServer::Pause(int32_t iLink, sid_t iSessionId)
 {
 	auto& stLink = m_vLinks.at(static_cast<size_t>(iLink));
+	if (stLink.vPaused.empty())
+	{
+		stLink.iLastProgressMilliseconds = OI::Timer::SteadyMilliseconds();
+	}
 	if (stLink.vPaused.insert(iSessionId).second)
 	{
 		stLink.vReady.push_back(iSessionId);
@@ -418,8 +494,16 @@ void RedisServer::Pause(int32_t iLink, sid_t iSessionId)
 
 void RedisServer::ReleaseCredit(RedisLink* pLink)
 {
+	if (pLink->vPending.front().iSessionId == INVALID_SID)
+	{
+		--pLink->iAbandoned;
+	}
 	pLink->iPendingBytes -= pLink->vPending.front().iBytes;
 	pLink->vPending.pop_front();
+	if (!pLink->vPaused.empty())
+	{
+		pLink->iLastProgressMilliseconds = OI::Timer::SteadyMilliseconds();
+	}
 	ArmResume(pLink);
 }
 
@@ -491,6 +575,10 @@ bool RedisServer::Issue(int32_t iLink, sid_t iSessionId, const char* pCmd, size_
 		return true;
 	}
 	auto& stLink = m_vLinks[static_cast<size_t>(iLink)];
+	if (stLink.AllRequestsAbandoned())
+	{
+		ResetLink(stLink);
+	}
 	if (!stLink.pAsyncContext)
 	{
 		::OI::Base::Bytes stError;

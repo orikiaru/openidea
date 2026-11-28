@@ -4,6 +4,8 @@ import socket
 import time
 
 from regression_platform import pause, rss_kib
+from registry_fault_proxy import read_resp
+from registry_replacement_check import redis_command, redis_get
 
 from .. import ports
 from ..config import replace, set_test_flags
@@ -29,6 +31,7 @@ class RedisCase(Case):
             text = text.replace("[RedisClient]", "[RedisClient]\nmax_send_queue_bytes = 1048576", 1)
             text += "\n[Regression]\nredis_upstream_disconnect = true\nredis_send_budget = true\n"
         if case == "redis-queue-timeout":
+            text = text.replace("[RedisClient]", "[RedisClient]\nmax_pending = 1", 1)
             text = replace(text, "timeout_ms", "100")
             text += "\n[Regression]\nredis_queue_timeout = true\n"
         if case == "redis-shutdown":
@@ -82,7 +85,7 @@ class RedisCase(Case):
         if ctx.name == "redis-shutdown":
             assert shutdown_sent and "redis shutdown result=2 late=2 bad=0" in text
         elif ctx.name == "redis-queue-timeout":
-            assert re.search(r"redis queue timeout elapsed=\d+ bad=0", text)
+            assert re.search(r"redis queue timeout elapsed=\d+ code=-2 pending=0 bad=0", text)
         elif ctx.pressure:
             assert pause_at is not None and not db_paused
             if fairness:
@@ -149,9 +152,114 @@ class RedisCase(Case):
         assert re.search(r"redis upstream disconnect index=0 host=127\.0\.0\.1 port=" + str(ports.REDIS_PORT) + r" status=-1 error=[1-9]\d* reason=.+ truncated=0", diagnostics), "original hiredis disconnect error missing from logd disk"
         print("diagnostic original errors persisted", ctx.name, "PASS", flush=True)
 
+class RedisSilentUpstreamCase(Case):
+    def configure(self, ctx, name, text):
+        if name == "redisserver":
+            text = replace(text, "connections", "1")
+            text = replace(text, "backpressure_timeout_ms", "1500")
+            return replace(text, "max_pending_commands", "2")
+        if name == "ipcclient":
+            text = set_test_flags(text, self.mode)
+            text = text.replace("[RedisClient]", "[RedisClient]\nmax_pending = 1", 1)
+            text = replace(text, "timeout_ms", "1500")
+            return text + "\n[Regression]\nredis_silent_upstream = true\n"
+        return text
+
+    def prepare(self, ctx):
+        ctx.blocked_id = None
+
+    @staticmethod
+    def upstream_clients():
+        with socket.create_connection(("127.0.0.1", ports.REDIS_PORT), timeout=2) as control:
+            control.sendall(b"CLIENT LIST\r\n")
+            with control.makefile("rb") as reader:
+                _, listing = read_resp(reader)
+        clients = [dict(field.split(b"=", 1) for field in line.split()) for line in listing.splitlines()]
+        return {client[b"id"]: client for client in clients}
+
+    @classmethod
+    def blocked_clients(cls):
+        return {sid for sid, client in cls.upstream_clients().items()
+                if b"b" in client[b"flags"] and client[b"cmd"] == b"blpop"}
+
+    def on_poll(self, ctx):
+        if ctx.blocked_id is None:
+            blocked = self.blocked_clients()
+            if blocked:
+                ctx.blocked_id, = blocked
+                print("redis silent upstream observed blocked BLPOP id=", ctx.blocked_id.decode(), flush=True)
+
+    def check(self, ctx):
+        assert ctx.blocked_id is not None, "Redis never observed the blocking request"
+        assert ctx.blocked_id not in self.upstream_clients(), "Redis still has the abandoned connection"
+        assert redis_get(ports.REDIS_PORT, b"oi:silent:next") == b"1", "follow-up write must execute exactly once"
+        assert "redis silent upstream timeout=1 pending=0 next_code=0 written=1 bad=0" in ctx.text
+        self.check_shared_link(ctx)
+        self.check_paused_disconnect(ctx)
+
+    @staticmethod
+    def frame(*args):
+        return b"*%d\r\n" % len(args) + b"".join(b"$%d\r\n%s\r\n" % (len(arg), arg) for arg in args)
+
+    @classmethod
+    def wait_blocked(cls):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            blocked = cls.blocked_clients()
+            if blocked:
+                sid, = blocked
+                return sid
+            time.sleep(0.02)
+        raise AssertionError("Redis did not observe the blocked BLPOP")
+
+    @staticmethod
+    def wait_pressure(ctx, pending_bytes):
+        marker = f"redis pressure pause link=0 pending=2 bytes={pending_bytes}\n"
+        deadline = time.monotonic() + 3
+        while marker not in ctx.rsp.read_text(encoding="utf-8", errors="replace"):
+            assert time.monotonic() < deadline, f"proxy did not pause after forwarding {pending_bytes} bytes"
+            time.sleep(0.02)
+
+    def check_shared_link(self, ctx):
+        endpoint = ("127.0.0.1", ports.REDIS_SERVER_PORT)
+        with socket.create_connection(endpoint, timeout=5) as owner, socket.create_connection(endpoint, timeout=5) as peer:
+            blocked = self.frame(b"BLPOP", b"oi:shared:empty", b"0")
+            owner.sendall(blocked)
+            self.wait_blocked()
+            write = self.frame(b"INCR", b"oi:shared:live")
+            peer.sendall(write + self.frame(b"ECHO", b"after-write"))
+            self.wait_pressure(ctx, len(blocked) + len(write))
+            owner.shutdown(socket.SHUT_WR)
+            assert owner.recv(1) == b"", "proxy did not close the former owner"
+            redis_command(ports.REDIS_PORT, b"LPUSH", b"oi:shared:empty", b"release")
+            with peer.makefile("rb") as reader:
+                assert read_resp(reader)[0] == b":1\r\n", "live peer did not receive its own reply"
+                assert read_resp(reader)[1] == b"after-write", "queued command did not resume in order"
+        assert redis_get(ports.REDIS_PORT, b"oi:shared:live") == b"1"
+        print("redis shared link retained live write exactly once", flush=True)
+
+    def check_paused_disconnect(self, ctx):
+        endpoint = ("127.0.0.1", ports.REDIS_SERVER_PORT)
+        blocked = self.frame(b"BLPOP", b"oi:paused:empty", b"0")
+        marker = self.frame(b"ECHO", b"paused")
+        with socket.create_connection(endpoint, timeout=5) as owner:
+            owner.sendall(blocked)
+            old_sid = self.wait_blocked()
+            owner.sendall(marker + marker)
+            self.wait_pressure(ctx, len(blocked) + len(marker))
+        with socket.create_connection(endpoint, timeout=6) as peer:
+            peer.sendall(self.frame(b"INCR", b"oi:paused:next"))
+            with peer.makefile("rb") as reader:
+                assert read_resp(reader)[0] == b":1\r\n", "new peer did not receive its own reply"
+        assert old_sid not in self.upstream_clients(), "paused downstream kept its upstream blocked"
+        assert redis_get(ports.REDIS_PORT, b"oi:paused:next") == b"1"
+        print("redis paused disconnect released upstream and forwarded new write exactly once", flush=True)
+
+
 CASES = (
     RedisCase("redis", "redis"),
     RedisCase("redis-limit", "redis"),
+    RedisSilentUpstreamCase("redis-silent-upstream", "redis"),
     RedisCase("redis-shutdown", "redis"),
     RedisCase("redis-queue-timeout", "redis"),
     RedisCase("redis-backpressure-bytes", "redis"),

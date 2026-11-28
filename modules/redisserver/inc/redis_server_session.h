@@ -17,6 +17,10 @@ class RedisServerSession : public ::OI::Net::NetSession
 	{
 		m_iLink = iLink;
 	}
+	int32_t LinkIndex() const
+	{
+		return m_iLink;
+	}
 	bool ResumeRead();
 	void OnDataIn() override;
 	void OnDataOut() override;

@@ -360,9 +360,9 @@ void RedisClient::SweepTimeout(void*)
 	RedisClient& stSelf = GetInstance();
 	int64_t iNow = NowMs();
 	std::vector<RedisCall::State*> vExpired;
+	RedisCall::State* pStalled = nullptr;
 	{
-		// 超时时长固定，又按发送顺序入队，所以 _wait 按截止时间有序。
-		// 超时的仍留在队里认领它那条回执，_swept 记着已经判过的前缀，不重复扫。
+		// FIFO 中保留已超时的前缀，迟到回执仍能找到原请求。
 		::OI::Thread::MutexGuard stLock(stSelf.m_stWaitMutex);
 		while (stSelf.m_iSwept < stSelf.m_vWait.size())
 		{
@@ -374,10 +374,27 @@ void RedisClient::SweepTimeout(void*)
 			vExpired.push_back(pSt);
 			++stSelf.m_iSwept;
 		}
+		if (!stSelf.m_vWait.empty() && stSelf.m_iSwept == stSelf.m_vWait.size())
+		{
+			// 全部已超时：满额就换连接；还有余量时再等一个超时周期接收迟到回复。
+			auto* pFirst = stSelf.m_vWait.front();
+			const bool bFull = stSelf.m_vWait.size() == static_cast<size_t>(stSelf.m_iMaxPending);
+			if (bFull || iNow - pFirst->iDeadlineMilliseconds >= stSelf.m_iTimeoutMilliseconds)
+			{
+				pStalled = pFirst;
+			}
+		}
 	}
-	for (size_t iIndexLocal = 0; iIndexLocal < vExpired.size(); ++iIndexLocal)
+	if (pStalled)
 	{
-		stSelf.Settle(vExpired[iIndexLocal], std::shared_ptr<redisReply>(), RedisStatus::Timeout);
+		ReportRedisError(pStalled->iRequestId, pStalled->iSessionId, "pending_timeout", pStalled->vArguments.front(), "closing unresponsive session");
+		stSelf.CloseSession(pStalled->iSessionId);
+		stSelf.FailAll(RedisStatus::Timeout);
+		return;
+	}
+	for (auto* pExpired : vExpired)
+	{
+		stSelf.Settle(pExpired, {}, RedisStatus::Timeout);
 	}
 }
 

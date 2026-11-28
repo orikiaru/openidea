@@ -306,10 +306,10 @@ class RegressionChecksTest(unittest.TestCase):
 
     def test_hold_scenes_are_accepted_and_all_retains_hold(self):
         script = Path(regression.__file__)
-        result = subprocess.run([sys.executable, str(script), "--help"], capture_output=True, text=True,
-                                check=True, env=child_env(), **TEXT)
         for case in ("hold-blocking", "hold-timer", "hold-redis"):
-            self.assertIn(case, result.stdout)
+            result = subprocess.run([sys.executable, str(script), "--case", case, "--list-cases"],
+                                    capture_output=True, text=True, check=True, env=child_env(), **TEXT)
+            self.assertIn("test-" + case, [line.split(":", 1)[0] for line in result.stdout.splitlines()])
         self.assertEqual(cases.ALL_CASES.count("web"), 1)
         self.assertEqual(cases.ALL_CASES.count("web-coro"), 1)
         self.assertEqual(cases.ALL_CASES.count("hold"), 1)

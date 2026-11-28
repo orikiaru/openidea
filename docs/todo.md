@@ -14,7 +14,7 @@ UDP ICMP/poll、旧 Windows ST admission、helper 120、停服 EBUSY、注册失
 
 ## Redis 迟到回包的历史未决记录
 
-完整历史时间线、`max_pending` 永不回包风险与复现/关闭要求见 [Redis 观察时间线](<../todonext.md#hold-的-redis-late-ping-偶发超时>)。墙钟回拨的受控重演与夹具修正见[归档](fixed.md#2026-11-28-上游墙钟回拨造成-hold-回归假失败)；11 月 11 日原始超时仍未证实，MONITOR 执行记录不等于回包到达证据。
+完整历史时间线及复现/关闭要求见 [Redis 观察时间线](<../todonext.md#hold-的-redis-late-ping-偶发超时>)。墙钟回拨的受控重演与夹具修正见[归档](fixed.md#2026-11-28-上游墙钟回拨造成-hold-回归假失败)；独立的永不回包问题已修，见[归档](fixed.md#2026-11-28-redis-永不回包与代理停读)。11 月 11 日原始超时仍未证实，MONITOR 执行记录不等于回包到达证据。
 
 ## 2026-11-21 分诊结论与排期
 

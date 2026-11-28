@@ -17,6 +17,12 @@ struct RedisPending
 struct RedisLink
 {
 	std::deque<RedisPending> vPending;
+	size_t iAbandoned = 0;
+	int64_t iLastProgressMilliseconds = 0;
+	bool AllRequestsAbandoned() const
+	{
+		return iAbandoned != 0 && iAbandoned == vPending.size();
+	}
 	std::set<sid_t> vPaused;
 	std::deque<sid_t> vReady;
 	bool bResuming = false;
@@ -43,8 +49,10 @@ class RedisServer : public ::OI::Net::SessionManager
 	std::vector<RedisLink> m_vLinks;
 	size_t m_iMaxPendingBytes = 64 * 1024 * 1024;
 	size_t m_iMaxPendingCommands = 65536;
+	int32_t m_iBackpressureTimeoutMilliseconds = 30000;
 	void Resume(RedisLink* pLink);
 	void ArmResume(RedisLink* pLink);
+	void ResetLink(RedisLink& stLink);
 
   public:
 	virtual ~RedisServer();
@@ -53,6 +61,7 @@ class RedisServer : public ::OI::Net::SessionManager
 		return "RedisServer";
 	}
 	int32_t Init() override;
+	OI::Coro::Task OnSecondUpdate(time_t);
 	// cmd 是一条完整的 RESP 命令，原样转给上游
 	// false 表示额度不足，调用方保留当前完整命令并暂停读取。
 	bool Issue(int32_t iLink, sid_t iSessionId, const char* pCmd, size_t iLength);
