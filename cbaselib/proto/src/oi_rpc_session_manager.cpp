@@ -140,6 +140,12 @@ std::pair<size_t, size_t> ProtoClientManager::PendingCallLimits()
 	return {m_iHeldMaxCount, m_iHeldMaxBytes};
 }
 
+std::pair<size_t, size_t> ProtoClientManager::PendingCallUsage()
+{
+	::OI::Thread::SpinLockGuard stLock(m_stClientLocker);
+	return {m_vHeldCalls.size(), m_iHeldBytes};
+}
+
 void ProtoClientManager::OnDelSession(const ::OI::Net::Session* pSession)
 {
 	bool bReconnect = false;

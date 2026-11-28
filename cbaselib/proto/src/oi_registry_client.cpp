@@ -389,6 +389,12 @@ void RegistryClient::CallRegistry(const Req& stRequest, int64_t iTimeoutMillisec
 			}
 			return true;
 		}, fnFinish);
+		if (iCallId == 0)
+		{
+			pState->iCode = OI_ERR_CONNECT;
+			fnFinish();
+			return;
+		}
 		bBound = true;
 		pState->iCallId.store(iCallId);
 		::OI::Base::BytesStream stBody;

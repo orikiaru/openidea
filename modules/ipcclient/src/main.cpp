@@ -15,6 +15,7 @@
 #include "oi_rpc_session_manager.h"
 #include "oi_timer_manager.h"
 #include "test_timer.h"
+#include "test_rpc_pending.h"
 
 #ifdef _SINGLE_THREAD_
 class PollWrongThreadProbe : public ::OI::Net::Channel
@@ -232,6 +233,10 @@ int main(int iArgumentCount, char* vArguments[])
 	if (iArgumentCount == 2 && std::strcmp(vArguments[1], "--tcp-session-shutdown") == 0)
 	{
 		return TestConnect::CheckShutdown(false);
+	}
+	if (iArgumentCount == 3 && std::strcmp(vArguments[1], "--rpc-pending-shutdown") == 0)
+	{
+		return TestRpcPending::CheckShutdown(vArguments[2]);
 	}
 	if (iArgumentCount == 2 && std::strcmp(vArguments[1], "--tcp-session-shutdown-init-failure") == 0)
 	{

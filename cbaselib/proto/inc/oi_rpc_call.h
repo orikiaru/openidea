@@ -95,7 +95,7 @@ class RpcCallManager
 	DECLARE_SINGLETON(RpcCallManager)
 
   public:
-	// 返回调用号。回包、超时或 Wake 三者只有一个会触发 decode/resume。
+	// 返回调用号；停服后返回 0，不再登记。回包、超时或 Wake 只有一个能完成调用。
 	// 回包回调携带实际匹配的 sid，日志不得用可能已重连的当前会话替代来源。
 	uint64_t Bind(::OI::Net::SessionManager* pManager,
 	    sid_t iSessionId,
@@ -193,12 +193,14 @@ class RpcCallManager
 	static void FinishSlot(Slot& stSlot, int32_t iCode, ::OI::Base::BytesStream* pBody);
 	bool TakeSlot(uint64_t iCallId, Slot& stOutput, ::OI::Net::SessionManager* pManager = nullptr, sid_t iSessionId = 0, proto_type_t iResponseId = 0);
 	void Sweep();
+	void Stop();
 	// 调用者持 m_stAdmissionLocker。第一次用到时读配置，非法抛 invalid_argument，下次再读。
 	void LoadAdmissionLocked();
 	std::optional<RpcAdmissionLease> AcquireAdmission(::OI::Net::SessionManager* pManager, sid_t iSessionId, size_t iBytes);
 
 	std::array<Shard, kShardCount> m_vShards;
 	std::atomic<uint64_t> m_iCallSeq{1};
+	std::atomic<bool> m_bStopHandlerRegistered{false};
 	::OI::Thread::Mutex m_stAdmissionLocker;
 	bool m_bAdmissionLoaded = false;
 	AdmissionUsage m_stAdmissionTotal;

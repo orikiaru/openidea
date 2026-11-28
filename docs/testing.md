@@ -59,6 +59,8 @@ Redis 迟到回包检查保留客户端 2 秒截止时间及上游 3 秒 BLPOP�
 
 `rpc-ingress` 还启动 `ipcclient --tcp-session-shutdown` 和 `--tcp-session-shutdown-init-failure`：两条真实套接字连接中，一条提前逻辑关闭并保留外部引用，另一条在正常路径收到残帧时请求停服；初始化失败路径在建连后返回错误。分别要求 `tcp shutdown partial=1` / `partial=0`，其余均为 `live=0 removed=2 destroyed=1/2 eof=2 loop=0 bad=0`，验证回调退出后移除会话、外部引用释放前后销毁、对端 EOF 和 loop 收尾。通过标记以当次运行结果为准。
 
+该用例还运行直连待发停服探针：连接尚未建立时提交两个请求并核对等待索引，然后正常请求框架停服。要求完整输出 `rpc pending shutdown dial=-3 queued=2 results=-3/-3 late=-3 submitted=2 drops=2 outputs=734/735 held=0 bytes=0 empty=1 released=1 bad=0`，核对两个等待者得到连接错误、后续登记被拒绝、两个待发帧归还、队列帧数和字节数清零及两个原输出保持不变。原残帧测试从首次发送前计时，在 EOF/RST 后判断总耗时小于 390 毫秒，阈值保持不变；实际结果以当次运行日志为准。
+
 ## 1. 范围与通过条件
 
 配置命令行参数检查随矩阵每种线程模式运行，也可定向执行 `python3 tools/test_config_arguments.py --bin-dir deploy/bin`，成功输出 `config arguments PASS`。检查七个程序默认路径和带空格的显式路径实际进入配置解析，检查 ipcserver 旧位置参数及显式配置优先级、缺值与重复参数拒绝，并检查 ipcclient 和 logd 的初始化前探针在配置参数前后均保持原结果。选中路径用无效 TOML 的解析失败消息核验；另在默认配置不存在时用合法配置运行 ipcclient 的 UDP 关闭探针，验证两种参数顺序均能成功初始化和执行。该检查不需要测试钩子。

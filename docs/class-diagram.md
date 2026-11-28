@@ -14,7 +14,7 @@
 
 ## 调度
 
-这几类没有共同基类。`StartFramework` 拉起线程池、时间轮和 `Poll`。协程任务入 `ThreadPool` 的队列，多线程由工人 `resume`，单线程由 `Poll` 所在线程推进。
+这几类没有共同基类。`StartFramework` 拉起线程池、时间轮和 `Poll`。多线程的协程句柄进入 `ThreadPool` 队列由工人恢复；单线程通常进入 `StScheduler` 就绪队列，由 `Poll` 所在线程推进，停服完成另走线程池的完成队列。
 
 ```mermaid
 classDiagram
@@ -36,11 +36,12 @@ classDiagram
     BaseTimerManager *-- TimerLevel : 时间轮分层
     BaseTimerManager ..> BaseTimer : RegisterTimer
     SingletonUpdates ..> BasicTask : OnTickUpdate / OnSecondUpdate
-    ThreadPool ..> BasicTask : resume
-    TaskScope o-- BasicTask : Start 保住闭包
+    ThreadPool ..> BasicTask : 调度协程句柄
+    TaskScope ..> BasicTask : Start / Join
+    TaskScope ..> StopToken : 共享停止标记
 ```
 
-`Task` 是 `BasicTask<void>`，`TaskResult<T>` 是 `BasicTask<T>`。阻塞池的类 `BlockingPool` 只在 `cbaselib/base/src/oi_blocking_pool.cpp` 内部，外面用 `SubmitBlockingWork`。完成通知走 `BlockingWorkChannel`。
+`Task` 是 `BasicTask<void>`，`TaskResult<T>` 是 `BasicTask<T>`。`StartTask` 和 `TaskScope::Start` 保住任务闭包；普通子任务可在当前恢复栈内直接启动。阻塞池的类 `BlockingPool` 只在 `cbaselib/base/src/oi_blocking_pool.cpp` 内部，外面用 `SubmitBlockingWork`。完成通知走 `BlockingWorkChannel`。
 
 ## 通道
 
@@ -199,10 +200,55 @@ classDiagram
     PeerConnection --> ProtoSessionManager : pOwner
     PeerConnection --> PeerConnector : pConnector
     PeerConnection *-- RpcSender : stSender
+    ProtoClientManager *-- RpcSender : m_stSender
     ProtoSessionManager ..> RpcCallManager : OnSessionClosed 时 FailSession
 ```
 
 监听口是 `AcceptChannel`，不是会话。UDP 绑定口是 `pUdpChannel`，每个对端再有一条 `UDP_Channel` 和一条会话。`ServiceGroup` 不是管理器，会话进 `pOwner` 的表。
+
+## RPC 等待与停服
+
+```mermaid
+classDiagram
+    class RpcCallManager {
+        <<singleton>>
+    }
+    class Shard["RpcCallManager::Shard"]
+    class Slot["RpcCallManager::Slot"]
+    class Expire["RpcCallManager::Expire"]
+    class RpcCallAwaiter
+    class PeerCall
+    class ServiceRoute
+    class RpcSender
+    class ProtoClientManager
+    class HeldCall["ProtoClientManager::HeldCall"]
+    class PeerConnection
+    class Held["PeerConnection::Held"]
+    class ThreadPool {
+        <<singleton>>
+    }
+
+    RpcCallManager *-- Shard : m_vShards
+    Shard *-- Slot : mSlots 按调用号
+    Shard *-- Expire : mExpire 截止时间分桶
+    Shard ..> Slot : mSessions 会话索引
+    RpcCallAwaiter ..> RpcCallManager : Bind / Abandon
+    Slot ..> RpcCallAwaiter : 完成回调与共享 guard
+    Slot ..> RpcSender : pSender 借用
+    PeerCall ..> PeerConnection : 协程持有发送器别名
+    ServiceRoute ..> PeerConnection : vOwners 持有发送器别名
+    PeerConnection *-- RpcSender : stSender
+    ProtoClientManager *-- HeldCall : m_vHeldCalls
+    ProtoClientManager ..> HeldCall : m_mHeldIndex
+    PeerConnection *-- Held : vHeld
+    PeerConnection ..> Held : mHeld
+    ThreadPool ..> RpcCallManager : 停止回调
+    RpcCallManager ..> ThreadPool : 完成时调度协程
+```
+
+`RpcCallAwaiter` 在协程帧内保存请求、输出的借用指针和完成门。槽保存回调及共享 guard，等待器析构时撤销槽并等待正在执行的回调。槽借用发送器指针。常驻直连管理器持有自己的发送器。路由调用的协程或 `ServiceRoute::vOwners` 持有指向连接内嵌发送器的共享别名，控制块保持 `PeerConnection` 存活。`RpcSender` 自身的 `pContext` 等指针只作借用。直连的 `m_vPending` 是原始帧队列，与按调用号索引的 `m_vHeldCalls` 分开。
+
+每个分片以调用号持有槽，截止时间桶和会话表是辅助索引。完成或撤销时一并摘除。首次登记等待项时向线程池登记停止回调，包括直连尚未成功的情况。停服回调逐项处理尚未完成的调用，按正常完成路径返回 `OI_ERR_CONNECT`，清理待发帧和索引。已挂起的协程经 `ScheduleCompletion` 调度，停服期间走线程池完成队列。
 
 ## 定时器
 
@@ -345,6 +391,10 @@ classDiagram
 | `ServiceGroup` | 无 | `cbaselib/proto/inc/oi_rpc_peer.h` |
 | `RpcSender` | 无 | `cbaselib/proto/inc/oi_rpc_call.h` |
 | `RpcCallManager` | 无 | `cbaselib/proto/inc/oi_rpc_call.h` |
+| `RpcCallManager::Shard`、`Slot`、`Expire` | 无 | `cbaselib/proto/inc/oi_rpc_call.h` |
+| `RpcCallAwaiter`、`PeerCall`、`ServiceRoute` | 无 | `cbaselib/proto/inc/oi_rpc_coro.h` |
+| `ProtoClientManager::HeldCall` | 无 | `cbaselib/proto/inc/oi_rpc_session_manager.h` |
+| `PeerConnection::Held` | 无 | `cbaselib/proto/inc/oi_rpc_peer.h` |
 | `ProtoSessionManager` | `SessionManager` | `cbaselib/proto/inc/oi_rpc_session_manager.h` |
 | `ProtoClientManager` | `ProtoSessionManager` | `cbaselib/proto/inc/oi_rpc_session_manager.h` |
 | `ProtoMultiClientManager` | `ProtoSessionManager` | `cbaselib/proto/inc/oi_rpc_session_manager.h` |

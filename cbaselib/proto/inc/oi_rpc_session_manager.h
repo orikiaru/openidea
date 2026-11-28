@@ -216,6 +216,8 @@ class ProtoClientManager : public ProtoSessionManager
 	bool HoldCallLocked(uint64_t iCallId, const ::OI::Base::Bytes& stData);
 
   protected:
+	// 同一次加锁读取尚未建连的 RPC 待发帧数和占用字节。
+	std::pair<size_t, size_t> PendingCallUsage();
 	virtual bool AutoReconnect() const
 	{
 		return true;

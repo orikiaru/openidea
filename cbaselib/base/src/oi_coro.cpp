@@ -172,6 +172,17 @@ void Schedule(std::coroutine_handle<> stHandle)
 	PostTask(stHandle);
 }
 
+void ScheduleCompletion(std::coroutine_handle<> stHandle)
+{
+	auto& stPool = OI::Thread::ThreadPool::GetInstance();
+	if (stPool.StopRequested())
+	{
+		stPool.PostCoroutine(stHandle, true);
+		return;
+	}
+	PostTask(stHandle);
+}
+
 namespace Detail
 {
 void SubmitBlocking(std::shared_ptr<BlockingOperation> pOperation)

@@ -7,6 +7,7 @@ class TestRpcPending
 	DECLARE_SINGLETON(TestRpcPending)
 	TestRpcPending() = default;
 	struct PendingClient;
+	struct ShutdownClient;
 	// 在途调用、过期、时间桶和会话索引都回到比较前的数量。
 	bool SameWaitStats(const OI::Rpc::RpcWaitStats& stBaseline);
 	// 建连前的发送额度连续计数，写出后才恢复。
@@ -32,6 +33,7 @@ class TestRpcPending
 	int CheckRpcSource(sid_t iSessionId);
 
   public:
+	static int32_t CheckShutdown(const char* pPort);
 	// 建连前发送额度、回调上下文、待发条数和字节、4096 条会话索引、断连排空、提交异常、过期清理、绝对截止时间归桶，以及错误来源和断连唤醒。
 	OI::Coro::TaskResult<int> Run(sid_t iSessionId);
 };

@@ -30,6 +30,8 @@ TaskUid AllocTaskUid();
 
 // 挂起的协程放回运行队列。单线程进本线程队列，多线程进工人队列。RPC 回包和定时器都走这里。
 void Schedule(std::coroutine_handle<> stHandle);
+// 已经取得结果的等待者。停服时仍交回原调度线程，直到这批完成通知传给父任务。
+void ScheduleCompletion(std::coroutine_handle<> stHandle);
 
 // 单消费者完成门。结果和挂起谁先到都能收口，不会把协程永久挂住。
 // 完成方 exchange(Ready)，只有看见 Waiting 才 Schedule。
@@ -226,7 +228,7 @@ struct TaskFinalSuspend
 			const bool bWake = pWaiter->fnReady == nullptr || pWaiter->fnReady(pWaiter);
 			if (bWake)
 			{
-				Schedule(pWaiter->stParent);
+				ScheduleCompletion(pWaiter->stParent);
 			}
 			pWaiter = pNext;
 		}

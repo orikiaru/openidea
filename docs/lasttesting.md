@@ -23,22 +23,22 @@
 - 唤醒性能单线程专项：远程 Linux 的 100000 次串行空任务三轮平均分别为 13.590、13.840、13.800 微秒；真 MySQL 的 `mysql_direct_finish_to_resume` 为 1000 样本，p50/p95/p99 分别 15.241/25.457/32.247 微秒，逐段结果在 `st-wake-20261126-200353`。Windows ST 同一轮的串行空任务平均 39.265 微秒；独立 trace 的 `trace_total` p50/p95/p99 为 36.1/69.2/96.5 微秒。串行整链与独立打点采样分别记录，不将两者相减或混为同一测量。
 - Windows `web-stop` 单/多线程各做两轮 control、idle、stop：control 每轮完整接收 9437184 字节；idle 零退出后收到 RST；活跃响应停服每轮收到 8185 字节后 RST，诊断失败。结果位于 `.local/webstop-final-windows-mt`、`.local/webstop-final-windows-st`。这是已观察行为，停服是否应排空在途响应仍待定。
 
-## 全量（2026-11-28，Redis 永不回包）
+## 全量（2026-11-29，RPC 双待发停服）
 
-受测基线 `295ebefbd376f723ff0b17e7f60ee6d53f8e05a5` 加工作区改动；四个最终副本的八个相关源码、配置和测试文件统一 LF 聚合 SHA-256 为 `e3a8a910eaeb03e604c4f9dd4455040a667150cc6711f62cb1b28771bcea8ffc`。四路 Release 全量通过，前后归属清理均退出 0。Windows 使用隔离 lane 的 clean 构建与原生 Redis 8.10.3；WSL 使用本机 Ubuntu、GCC 13。Windows 与 WSL 位于同一 AMD Ryzen 7 9800X3D 8 核机器，测试后 Windows CIM 为 4700 MHz、WSL `/proc/cpuinfo` 为 4699.902 MHz。
+受测基线 `22a8395a55b644b02431c80850d20b0ea960374d` 加工作区改动；主工作区与四个实际构建副本的 14 个非文档修改文件按排序路径 UTF-8、NUL、统一 LF 的文件内容、NUL 聚合 SHA-256 均为 `ad39290a72b2d3ebf374a8878959522cd3a3ccad0481fccfa80c9f1623acbdde`。四路 Release 全量通过，前后按归属清理均成功。Windows 使用 clean 构建和原生 Redis 8.10.3；WSL 使用本机 Ubuntu、GCC 13。两平台同为 AMD Ryzen 7 9800X3D 8 核机器，Windows CIM 采样 4700 MHz，WSL `/proc/cpuinfo` 采样 4699.902 MHz。
 
 | 平台 | 线程 | `all` | 耗时 |
 | --- | --- | --- | ---: |
-| Windows MSVC x64 Release | 多线程 | 26 通过、1 跳过 | 549.8 秒 |
-| Windows MSVC x64 Release | 单线程 | 26 通过、1 跳过 | 558.7 秒 |
-| WSL Ubuntu GCC 13 Release | 多线程 | 27/27 通过 | 385.8 秒 |
-| WSL Ubuntu GCC 13 Release | 单线程 | 27/27 通过 | 约 310 秒 |
+| Windows MSVC x64 Release | 多线程 | 26 通过、1 跳过 | 591.1 秒 |
+| Windows MSVC x64 Release | 单线程 | 26 通过、1 跳过 | 599.4 秒 |
+| WSL Ubuntu GCC 13 Release | 多线程 | 27/27 通过 | 411.9 秒 |
+| WSL Ubuntu GCC 13 Release | 单线程 | 27/27 通过 | 404.9 秒 |
 
-Windows 跳过 Unix 专属 `tcp-error-rearm`，未选真 MySQL；WSL 两路真 MySQL、静态注册与纯协程 ASan/UBSan 均通过。Windows 结果为 `.local/redis-silent-v3-windows-mt/windows-mt`、`.local/redis-silent-v3-windows-st/windows-st`；WSL MT 为 `.local/redis-silent-final-linux-mt-v3/linux-mt`，ST 为本机 `redis-final-st-v3`。WSL ST 耗时为环境记录到 summary 的近似时间，不是整条命令计时。全仓 clang-format 18.1.8 检查 236 文件通过。
+Windows 跳过 Unix 专属 `tcp-error-rearm`，未选真 MySQL；WSL 两路真 MySQL、静态注册及纯协程 ASan/UBSan 均通过。Windows 结果位于 `.local/rpc-stop-queue-v2-windows-mt/windows-mt`、`.local/rpc-stop-queue-v2-windows-st/windows-st`；WSL MT 位于 `.local/rpc-stop-queue-v2/linux-mt`，ST 位于本机 `rpc-stop-queue-v2/linux-st`。全仓 clang-format 18.1.8 检查 236 文件通过；类图 11 个 Mermaid 块使用 Mermaid 11.17.2 和无界面 Edge 渲染 SVG 均通过。
 
-四路真实 Redis 新场景均检查原 BLPOP 超时、配对项释放和旧上游消失，后续 INCR 恰执行一次；同时核对共享上游仍有活请求、停读后断连与后续写入各自的结果。Windows MT/ST 目标场景业务日志分别为 6.34/7.19 秒；短超时分别输出 `elapsed=201/125 code=-2 pending=0 bad=0`。WSL MT/ST 短超时分别为 `elapsed=199/100 code=-2 pending=0 bad=0`。额外 WSL ST 的 `max_pending=2`、1500 ms 客户端超时从观察到 BLPOP 阻塞到观察旧连接消失约 3.023 秒，后续 INCR 恰执行一次；WSL 单线程和多线程各用 SIGSTOP 暂停全 Redis 进程约 1704 ms，暂停期间已抓到 INCR 通过新上游 TCP 发出，恢复后 GET=1，且观察到 Timeout、pending=0 和不同的新旧连接源端口。
+四路 `rpc-ingress` 的新版双请求探针均逐字输出 `rpc pending shutdown dial=-3 queued=2 results=-3/-3 late=-3 submitted=2 drops=2 outputs=734/735 held=0 bytes=0 empty=1 released=1 bad=0`，既有两个 TCP 停服探针也均通过；原残帧 390 毫秒阈值未修改。此前 WSL MT/ST 单请求原复现的修复前后 control、stop 对照各三次，具体数据见[修复记录](fixed.md#2026-11-29-rpc-正常停服清理)，不能将其视为本轮双请求实测。
 
-阶段结果保留：Windows 首轮新探针两路在停读断连检查等待 Redis `qbuf=26` 时失败，虽已观察代理 `pending=2 bytes=70`，未记录当时实际 qbuf，不能断定当轮失败根因；随后改为逐步确认真实 BLPOP、代理停读及执行计数，不再依赖 Redis 内部查询缓冲长度，定向两路通过。v2 全量 Windows MT 的旧队列超时用例仍要求 `pending=1`，输出 `elapsed=202 bad=1`；WSL MT v2 同一旧断言输出 `elapsed=199 bad=1`；更早一次测试还曾传错 Redis 可执行文件路径。修正用例为满额超时后 `pending=0` 后 v3 两路通过；复现前后数据见[修复记录](fixed.md#2026-11-28-redis-永不回包与代理停读)。v2 Windows ST 的 `rpc-ingress` 在原 0.39 秒残帧截止断言失败，日志未记录实际耗时，v3 原阈值通过不证明其根因；首轮与 v2 记录保存在 `.local/redis-silent-final-windows-{mt,st}` 和 `.local/redis-silent-v2-windows-{mt,st}`。
+WSL MT 灵敏度对照在隔离测试副本中保留移除回调计数但故意跳过实际删除帧，独立二进制退出 255，输出 `rpc pending shutdown dial=-3 queued=2 results=-3/-3 late=-3 submitted=2 drops=2 outputs=734/735 held=2 bytes=80 empty=1 released=1 bad=1`；正式二进制同样输入为 `held=0 bytes=0 bad=0`。主树和正式测试二进制未改，反例结果位于 `.local/rpc-stop-review/mt-sensitivity/`。
 
 ## 收包额度与解码预算复验（2026-11-25 晚，历史记录）
 

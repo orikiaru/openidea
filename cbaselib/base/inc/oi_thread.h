@@ -44,6 +44,7 @@ class ThreadPool
 	{
 		// 协程句柄运行队列。工人取到就 resume，挂起后线程立刻去拿下一个。
 		std::deque<std::coroutine_handle<>> vCoroutines;
+		std::deque<std::coroutine_handle<>> vStopCompletions;
 		// 正睡在 stCondition 上的工人数。为 0 时投递不用 notify，省一次 futex。
 		int32_t iIdleThreadCount = 0;
 		// 多线程工人数，配置 [ThreadPool] threadcount。
@@ -73,7 +74,7 @@ class ThreadPool
 	// 读 [ThreadPool] threadcount。单线程固定 1。键缺失、类型不对或值不大于 0 时返回 false。
 	int32_t Init();
 	// 多线程把协程句柄放进运行队列并叫醒一个工人。不分配 CoroTask。
-	void PostCoroutine(std::coroutine_handle<> stHandle);
+	void PostCoroutine(std::coroutine_handle<> stHandle, bool bStopCompletion = false);
 	// 进入主循环直到停止。单线程在调用线程里 PumpOnce；多线程拉起工人并等它们退出。
 	void StartWork();
 	// 单线程主循环及同步适配器共用：协程和 IO 都必须推进。
@@ -113,6 +114,7 @@ class ThreadPool
 	static void InitUnIgnoreSig(int iSig);
 
   private:
+	void DrainStopCompletions();
 	// 单线程主循环：反复 PumpOnce，直到 Stopping。
 	void SingleThreadStartWork();
 	// 多线程主循环：拉起 threadcount 个工人，等停止完成后 join，再停 poll。

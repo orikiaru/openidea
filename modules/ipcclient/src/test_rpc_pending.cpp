@@ -1,4 +1,5 @@
 #include "test_rpc_pending.h"
+#include "oi_app.h"
 #include "hold_test.h"
 #include "oi_rpc_session_manager.h"
 #include "oi_rpc_peer.h"
@@ -134,6 +135,81 @@ bool TestRpcPending::SameWaitStats(const OI::Rpc::RpcWaitStats& stBaseline)
 		&& stNow.iSessionEntries == stBaseline.iSessionEntries
 		&& stNow.iSessionBuckets == stBaseline.iSessionBuckets;
 	// clang-format on
+}
+
+struct TestRpcPending::ShutdownClient : PendingClient
+{
+	int32_t iDial = OI_OK;
+	size_t iQueued = 0;
+	bool bWaiting = false;
+	int32_t iFirstResult = OI_OK;
+	int32_t iSecondResult = OI_OK;
+	int32_t iAfterStop = OI_OK;
+	int32_t iSubmitted = 0;
+	int32_t iDrops = 0;
+	OI::RpcData::HoldRes stFirstResponse;
+	OI::RpcData::HoldRes stSecondResponse;
+
+	using ProtoClientManager::PendingCallUsage;
+
+	void SubmitCall(uint64_t iCallId, const OI::Base::Bytes& stData) override
+	{
+		++iSubmitted;
+		ProtoClientManager::SubmitCall(iCallId, stData);
+	}
+
+	void DropPendingCall(uint64_t iCallId) override
+	{
+		ProtoClientManager::DropPendingCall(iCallId);
+		++iDrops;
+	}
+
+	OI::Coro::Task Run()
+	{
+		iDial = co_await StartClient();
+		OI::RpcData::HoldReq stRequest;
+		stFirstResponse.iMark = 734;
+		stSecondResponse.iMark = 735;
+		auto stFirstCall = Call(stRequest, stFirstResponse, OI::Timer::Seconds(180));
+		auto stSecondCall = Call(stRequest, stSecondResponse, OI::Timer::Seconds(180));
+		const auto [iFrames, iBytes] = PendingCallUsage();
+		iQueued = iFrames;
+		const auto stWaiting = OI::Rpc::RpcCallManager::GetInstance().WaitStats();
+		bWaiting = ConnectedSid() == INVALID_SID && iBytes > 0 && stWaiting.iCalls == 2 &&
+		           stWaiting.iExpirations == 2 && stWaiting.iSessionEntries == 2;
+		OI::Thread::ThreadPool::GetInstance().RequestStop(OI_OK);
+		iFirstResult = co_await stFirstCall;
+		iSecondResult = co_await stSecondCall;
+		iAfterStop = co_await Call(stRequest, stFirstResponse, OI::Timer::Seconds(180));
+	}
+};
+
+int32_t TestRpcPending::CheckShutdown(const char* pPort)
+{
+	auto pClient = std::make_shared<ShutdownClient>();
+	pClient->DefaultInit("127.0.0.1", pPort);
+	auto fnStart = [pClient]()
+	{
+		return pClient->Run();
+	};
+	OI::Coro::StartTask(std::move(fnStart));
+	const int32_t iRun = OI::Base::RunFramework();
+	const auto [iHeldFrames, iHeldBytes] = pClient->PendingCallUsage();
+	const bool bEmpty = GetInstance().SameWaitStats({});
+	const bool bReleased = pClient.use_count() == 1;
+	const bool bQueued = pClient->iQueued == 2 && pClient->bWaiting;
+	const bool bCompleted = pClient->iFirstResult == OI_ERR_CONNECT && pClient->iSecondResult == OI_ERR_CONNECT;
+	const bool bOutputsPreserved = pClient->stFirstResponse.iMark == 734 && pClient->stSecondResponse.iMark == 735;
+	const bool bQueueReleased = pClient->iDrops == 2 && iHeldFrames == 0 && iHeldBytes == 0;
+	const bool bPassed = iRun == OI_OK && pClient->iDial == OI_ERR_CONNECT && bQueued && bCompleted &&
+	                     pClient->iAfterStop == OI_ERR_CONNECT && pClient->iSubmitted == 2 &&
+	                     bOutputsPreserved && bQueueReleased && bEmpty && bReleased;
+	std::printf("rpc pending shutdown dial=%d queued=%zu results=%d/%d late=%d submitted=%d drops=%d "
+	            "outputs=%d/%d held=%zu bytes=%zu empty=%d released=%d bad=%d\n",
+	    pClient->iDial, pClient->iQueued, pClient->iFirstResult, pClient->iSecondResult, pClient->iAfterStop,
+	    pClient->iSubmitted, pClient->iDrops, pClient->stFirstResponse.iMark, pClient->stSecondResponse.iMark,
+	    iHeldFrames, iHeldBytes, bEmpty, bReleased, !bPassed);
+	return bPassed ? OI_OK : OI_ERR_FAIL;
 }
 
 int TestRpcPending::CheckPreconnectSendBudget()

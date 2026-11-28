@@ -80,18 +80,19 @@ static void WorkerMain(ThreadPool::ThreadData* pData)
 		{
 			::OI::Thread::MutexGuard stLock(pData->stMutex);
 			pData->iIdleThreadCount++;
-			while (pData->vCoroutines.empty() && !ThreadPool::GetInstance().Stopping())
+			while (pData->vCoroutines.empty() && pData->vStopCompletions.empty() && !ThreadPool::GetInstance().Stopping())
 			{
 				pData->stCondition.Wait(pData->stMutex);
 			}
 			pData->iIdleThreadCount--;
-			// 停了就走。否则 poll 上的定时器会一直投协程，join 等不到。
-			if (ThreadPool::GetInstance().Stopping())
+			// 停服时只继续派发已有结果的等待者，普通定时器和 yield 不延长 join。
+			if (pData->vStopCompletions.empty() && ThreadPool::GetInstance().Stopping())
 			{
 				return;
 			}
-			stCoroutine = pData->vCoroutines.front();
-			pData->vCoroutines.pop_front();
+			auto& vReady = pData->vStopCompletions.empty() ? pData->vCoroutines : pData->vStopCompletions;
+			stCoroutine = vReady.front();
+			vReady.pop_front();
 		}
 		// 只 resume。跑完的根协程由 SetResume 登记的函数释放。
 		if (ThreadPool::GetInstance().fnResume)
@@ -105,26 +106,30 @@ static void WorkerMain(ThreadPool::ThreadData* pData)
 	}
 }
 
-void ThreadPool::PostCoroutine(std::coroutine_handle<> stHandle)
+void ThreadPool::PostCoroutine(std::coroutine_handle<> stHandle, bool bStopCompletion)
 {
 	// 多个等待者各投一次，工人取到才 resume，不在投递线程上跑。
 	if (!stHandle)
 	{
 		return;
 	}
-#ifndef _SINGLE_THREAD_
+#ifdef _SINGLE_THREAD_
+	if (bStopCompletion)
+	{
+		stThreadData.vStopCompletions.push_back(stHandle);
+	}
+#else
 	bool bWake = false;
 	{
 		::OI::Thread::MutexGuard stLock(stThreadData.stMutex);
-		stThreadData.vCoroutines.push_back(stHandle);
+		auto& vReady = bStopCompletion ? stThreadData.vStopCompletions : stThreadData.vCoroutines;
+		vReady.push_back(stHandle);
 		bWake = stThreadData.iIdleThreadCount > 0;
 	}
 	if (bWake)
 	{
 		stThreadData.stCondition.Signal();
 	}
-#else
-	(void)stHandle;
 #endif
 }
 
@@ -271,12 +276,28 @@ void ThreadPool::PumpOnce()
 	{
 		fnDrain();
 	}
+	if (StopRequested())
+	{
+		DrainStopCompletions();
+	}
 	const bool bPending = fnPending && fnPending();
 	// 协程队列里还有下一轮，就只试一次网络；谁都不跑了才堵住等。
 	::OI::Net::Poll::GetInstance().PollWait(bPending ? 0 : 1000);
 #else
 	assert(false && "PumpOnce is single-thread only");
 #endif
+}
+
+void ThreadPool::DrainStopCompletions()
+{
+	// 单线程在 poll 回调返回后恢复，完成子任务可以把等待它的父任务追加到队尾。
+	auto& vReady = stThreadData.vStopCompletions;
+	while (!vReady.empty())
+	{
+		auto stHandle = vReady.front();
+		vReady.pop_front();
+		fnResume(stHandle);
+	}
 }
 
 void ThreadPool::SingleThreadStartWork()
@@ -286,6 +307,7 @@ void ThreadPool::SingleThreadStartWork()
 	{
 		PumpOnce();
 	}
+	DrainStopCompletions();
 	// 排空通道回调后再退出主循环，避免静态析构期间回调已销毁的业务管理器。
 	::OI::Net::Poll::GetInstance().StopAndJoin();
 }

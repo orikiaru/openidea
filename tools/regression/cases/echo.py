@@ -1,5 +1,6 @@
 """echo 组：回声、连接重置、注册发现和 RPC ingress。"""
 import re
+import socket
 
 from regression_platform import SUFFIX, WINDOWS
 
@@ -194,6 +195,18 @@ class EchoCase(Case):
         if case == "tcp-close-reclaim":
             tcp_close_reclaim(ctx, TCP_CLOSE_QUEUE_LIMIT)
         if case == "rpc-ingress":
+            # 占有一个未监听的环回端口，使真实首次拨号失败并进入重连等待。
+            with socket.socket() as reserved:
+                reserved.bind(("127.0.0.1", 0))
+                port = str(reserved.getsockname()[1])
+                probe, path = ctx.start("rpc-pending-shutdown", [str(ctx.work / ("ipcclient" + SUFFIX)), "--rpc-pending-shutdown", port])
+                probe.wait(timeout=15)
+                ctx.procs.remove(probe)
+            output = path.read_text(encoding="utf-8", errors="replace")
+            expected = ("rpc pending shutdown dial=-3 queued=2 results=-3/-3 late=-3 submitted=2 drops=2 "
+                        "outputs=734/735 held=0 bytes=0 empty=1 released=1 bad=0")
+            assert probe.returncode == 0 and expected in output.splitlines(), (probe.returncode, output)
+            print(expected, flush=True)
             probe, probe_path = ctx.start("rpc-close-batch", [str(ctx.work / ("ipcclient" + SUFFIX)), "--rpc-close-batch"])
             probe.wait(timeout=15)
             ctx.procs.remove(probe)

@@ -252,7 +252,7 @@ void RpcCallManager::FinishSlot(Slot& stSlot, int32_t iCode, ::OI::Base::BytesSt
 	}
 	else if (stSlot.stHandle)
 	{
-		OI::Coro::Schedule(stSlot.stHandle);
+		OI::Coro::ScheduleCompletion(stSlot.stHandle);
 	}
 	if (stDecodeError)
 	{
@@ -440,6 +440,20 @@ uint64_t RpcCallManager::Bind(::OI::Net::SessionManager* pManagerLocal,
     std::shared_ptr<std::atomic<int32_t>> pGuardLocal,
     RpcSender* pSenderLocal)
 {
+	auto& stPool = ::OI::Thread::ThreadPool::GetInstance();
+	if (!m_bStopHandlerRegistered.load(std::memory_order_acquire))
+	{
+		// AddStopHandler 自行去重。只在首次使用时登记，也覆盖首次直连尚未成功的客户端。
+		auto fnStop = []()
+		{
+			GetInstance().Stop();
+		};
+		if (stPool.AddStopHandler(fnStop) != OI_OK)
+		{
+			return 0;
+		}
+		m_bStopHandlerRegistered.store(true, std::memory_order_release);
+	}
 	// 最高位留给请求标记，槽里只存去掉标记的号。
 	uint64_t iCallIdLocal = m_iCallSeq.fetch_add(1, std::memory_order_relaxed) & ~(uint64_t)RPC_REQ_MASK;
 	Slot stSlot;
@@ -456,6 +470,11 @@ uint64_t RpcCallManager::Bind(::OI::Net::SessionManager* pManagerLocal,
 	stSlot.pSender = pSenderLocal;
 	Shard& stShard = ShardOf(iCallIdLocal);
 	::OI::Thread::MutexGuard stLock(stShard.stMutex);
+	// 和停服逐分片摘除互斥，不能在已经扫过的分片中补登记。
+	if (stPool.StopRequested())
+	{
+		return 0;
+	}
 	auto stInserted = stShard.mSlots.emplace(iCallIdLocal, std::move(stSlot)).first;
 	try
 	{
@@ -495,6 +514,34 @@ uint64_t RpcCallManager::Bind(::OI::Net::SessionManager* pManagerLocal,
 		throw;
 	}
 	return iCallIdLocal;
+}
+
+void RpcCallManager::Stop()
+{
+	for (auto& stShard : m_vShards)
+	{
+		for (;;)
+		{
+			uint64_t iCallId;
+			{
+				::OI::Thread::MutexGuard stLock(stShard.stMutex);
+				if (stShard.mSlots.empty())
+				{
+					break;
+				}
+				iCallId = stShard.mSlots.begin()->first;
+			}
+			// 沿正常完成路径摘除索引并归还待发帧；并发回包或撤销已取走时直接跳过。
+			try
+			{
+				Wake(iCallId, OI_ERR_CONNECT, nullptr);
+			}
+			catch (...)
+			{
+				::OI::Thread::ReportTaskError(std::current_exception());
+			}
+		}
+	}
 }
 
 bool RpcCallManager::Wake(uint64_t iCallIdLocal, int32_t iCode, ::OI::Base::BytesStream* pBody)

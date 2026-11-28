@@ -411,9 +411,15 @@ struct [[nodiscard]] RpcCallAwaiter
 			OI::Coro::Gate iPrevious = iGate.exchange(OI::Coro::Gate::Ready, std::memory_order_acq_rel);
 			if (iPrevious == OI::Coro::Gate::Waiting)
 			{
-				OI::Coro::Schedule(stHandle);
+				OI::Coro::ScheduleCompletion(stHandle);
 			}
 		}, pGuard, pClient);
+		if (iCallIdLocal == 0)
+		{
+			iResult = OI_ERR_CONNECT;
+			iGate.store(OI::Coro::Gate::Ready, std::memory_order_release);
+			return;
+		}
 		iCallId = iCallIdLocal;
 		try
 		{
