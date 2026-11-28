@@ -298,7 +298,7 @@ class TimerTestAccess
 		}
 		const uint32_t iTicks = bCheckConvert ? stManager.milling2tick(1) : 0;
 		const bool bPassed = stManager.GetCurTick() == 0 && stAfter.tv_sec == stBefore.tv_sec &&
-		    stAfter.tv_usec == stBefore.tv_usec && iTicks == 0;
+		                     stAfter.tv_usec == stBefore.tv_usec && iTicks == 0;
 		std::printf("hold timer uninitialized update=%d convert=%d tick=%lld ticks=%u unchanged=%d bad=%d\n",
 		    bCheckUpdate, bCheckConvert, static_cast<long long>(stManager.GetCurTick()), iTicks,
 		    stAfter.tv_sec == stBefore.tv_sec && stAfter.tv_usec == stBefore.tv_usec, bPassed ? 0 : 1);
