@@ -166,4 +166,6 @@ errordef UdpError {
 - `rpcdata` 字段不能写枚举类型，用定宽整数（通常是 `int32_t`），比较和赋值时用枚举常量。
 - 只有文本协议支持，XML 协议不支持。用例是 `modules/protoconfig/rpc.proto` 的 `UdpProbe`、`UdpError`，由 `udp` 回归覆盖。
 
+正常停服时，HTTP 服务端对已开始发送的响应共用 5 秒排空窗口；窗口到期后关闭尚未排空的连接，不等待尚未产生回包的 handler。
+
 HTTP 服务端按注册的方法和路径匹配路由；HEAD 需单独注册。HEAD 响应不发送正文：普通正文可用于确定 Content-Length，流式源不读取并会取消。

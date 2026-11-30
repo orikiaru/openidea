@@ -33,6 +33,7 @@ class Poll
 	friend class UDP_Channel;
 	friend class SessionManager;
 	void CloseTcpSessions();
+	void DrainStopOutput(void (*fnDone)());
 	// loop 接管已初始化的计时器，和本通道的 watch 一起关闭。
 	void AdoptWatchTimer(Channel* pChannel, uv_timer_s* pTimer);
 	struct State;

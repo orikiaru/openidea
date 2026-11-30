@@ -3,6 +3,7 @@
 #include "oi_http_header_fields.h"
 #include "oi_net_session.h"
 #include "oi_timer_manager.h"
+#include "oi_thread.h"
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
@@ -497,7 +498,7 @@ class ServerSession final : public Net::NetSession
 
 	void Reply(Response& stReply, bool bClose, bool bHttp10, bool bHead)
 	{
-		if (IsClosed())
+		if (IsClosed() || ::OI::Thread::ThreadPool::GetInstance().StopRequested())
 		{
 			return;
 		}
@@ -570,8 +571,18 @@ class ServerSession final : public Net::NetSession
 		}
 	}
 
+	bool HasStopOutput() override
+	{
+		return m_pSource || PendingSendBytes() != 0;
+	}
+
 	void OnDataIn() override
 	{
+		if (::OI::Thread::ThreadPool::GetInstance().StopRequested())
+		{
+			ForbidRead();
+			return;
+		}
 		if (m_bBusy || m_bCloseAfter || IsClosed() || !stInputBuffer.Size())
 		{
 			return;

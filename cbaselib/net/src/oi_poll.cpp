@@ -22,6 +22,7 @@
 #include <uv.h>
 #include "oi_poll.h"
 #include "oi_channel.h"
+#include "oi_session.h"
 #include "oi_tcp_channel.h"
 #include "oi_fifo_channel.h"
 #include "oi_thread.h"
@@ -242,6 +243,34 @@ struct Poll::State
 	int32_t iStartStatus = OI_ERR_FAIL;
 #endif
 	uv_timer_t stTickTimer{};
+	uv_timer_t stDrainTimer{};
+	std::shared_ptr<IoWatch> pDrainHead;
+	bool HasDrainOutput()
+	{
+		auto* pNext = &pDrainHead;
+		while (*pNext)
+		{
+			auto& stWatch = **pNext;
+			if (stWatch.pChannel.load() && stWatch.pOwnedTcp->pSession->HasStopOutput())
+			{
+				pNext = &stWatch.pNextAtStop;
+			}
+			else
+			{
+				*pNext = std::move(stWatch.pNextAtStop);
+			}
+		}
+		return bool(pDrainHead);
+	}
+	void ClearDrainOutput()
+	{
+		while (pDrainHead)
+		{
+			pDrainHead = std::move(pDrainHead->pNextAtStop);
+		}
+	}
+	uint64_t iDrainDeadline = 0;
+	void (*fnDrainDone)() = nullptr;
 	static constexpr int vSignals[] = {
 	    SIGINT,
 	    SIGTERM,
@@ -801,6 +830,49 @@ int32_t Poll::IOEventRegister(Channel* pPointer, bool bAllowRead, bool bAllowWri
 		auto& stRequest = *static_cast<Registration*>(pArgument);
 		return GetInstance().RegisterOnLoop(stRequest.pChannel, stRequest.iMask);
 	}, &stRegistration);
+}
+
+void Poll::DrainStopOutput(void (*fnDone)())
+{
+	assert(InLoopThread());
+	auto& stState = *m_pState;
+	// Only the loop destroys TCP channels. Pin registrations and check sessions outside the watch lock.
+	{
+		::OI::Thread::NativeMutexGuard stGuard(stState.stWatchLock);
+		for (const auto& [pChannel, pWatch] : stState.mWatches)
+		{
+			if (pWatch->pOwnedTcp)
+			{
+				pWatch->pNextAtStop = std::move(stState.pDrainHead);
+				stState.pDrainHead = pWatch;
+			}
+		}
+	}
+	if (!stState.HasDrainOutput() || uv_timer_init(&stState.stLoop, &stState.stDrainTimer) != 0)
+	{
+		stState.ClearDrainOutput();
+		fnDone();
+		return;
+	}
+	stState.iDrainDeadline = uv_now(&stState.stLoop) + 5000;
+	stState.fnDrainDone = fnDone;
+	const int iCode = uv_timer_start(&stState.stDrainTimer, [](uv_timer_t* pTimer)
+	{
+		auto& stState = *static_cast<State*>(pTimer->loop->data);
+		if (stState.HasDrainOutput() && uv_now(pTimer->loop) < stState.iDrainDeadline)
+		{
+			return;
+		}
+		stState.ClearDrainOutput();
+		uv_close(reinterpret_cast<uv_handle_t*>(pTimer), nullptr);
+		stState.fnDrainDone();
+	}, 10, 10);
+	if (iCode != 0)
+	{
+		stState.ClearDrainOutput();
+		uv_close(reinterpret_cast<uv_handle_t*>(&stState.stDrainTimer), nullptr);
+		fnDone();
+	}
 }
 
 void Poll::CloseTcpSessions()

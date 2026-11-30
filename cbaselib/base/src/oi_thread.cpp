@@ -176,7 +176,11 @@ void ThreadPool::RequestStop(int iCode)
 	{
 		auto fnFinish = [](void* pArgumentLocal)
 		{
-			static_cast<ThreadPool*>(pArgumentLocal)->FinishStop();
+			(void)pArgumentLocal;
+			::OI::Net::Poll::GetInstance().DrainStopOutput([]()
+			{
+				GetInstance().FinishStop();
+			});
 		};
 		::OI::Net::BlockingWorkSessionManager::GetInstance().Drain(fnFinish, pArgument);
 	}, this);

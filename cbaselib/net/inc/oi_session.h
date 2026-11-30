@@ -110,6 +110,10 @@ class Session
 
   public:
 	//Session自实现
+	virtual bool HasStopOutput()
+	{
+		return false;
+	}
 	virtual void OnDataIn() = 0;
 	virtual void OnDataOut() = 0;
 

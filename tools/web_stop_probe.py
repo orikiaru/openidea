@@ -62,7 +62,7 @@ def run(binary, owner_repo, lane, mode, index, port_offset=None):
                         end = conn.recv(1)
                         termination = 'eof' if end == b'' else repr(end)
                     except ConnectionResetError as error:
-                        termination = 'rst winerror=%s' % error.winerror
+                        termination = 'rst winerror=%s' % getattr(error, "winerror", error.errno)
                     print(f'{lane} {mode} {index}: exit={code} termination={termination}', flush=True)
                     assert idle_closed(code, termination)
                     return
@@ -74,6 +74,14 @@ def run(binary, owner_repo, lane, mode, index, port_offset=None):
                 first = response.read(4096)
                 assert len(first) == 4096 and first == BODY[:4096]
                 time.sleep(0.5)
+                if mode == 'stalled':
+                    started = time.monotonic()
+                    stop(proc)
+                    code = proc.wait(timeout=9)
+                    elapsed = time.monotonic() - started
+                    assert code == 0 and 4 <= elapsed < 9, (code, elapsed)
+                    print(f'{lane} {mode} {index}: exit={code} elapsed={elapsed:.2f}', flush=True)
+                    return
                 if mode == 'stop':
                     stop(proc)
                 conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262144)
@@ -108,7 +116,7 @@ def run(binary, owner_repo, lane, mode, index, port_offset=None):
 
 def run_all(binary, owner_repo, lane, port_offset=None):
     failures = []
-    for mode in ('control', 'idle', 'stop'):
+    for mode in ('control', 'idle', 'stop', 'stalled'):
         for index in range(2):
             try:
                 run(binary, owner_repo, lane, mode, index, port_offset)
@@ -121,7 +129,7 @@ def run_all(binary, owner_repo, lane, port_offset=None):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--lane', choices=['windows-mt', 'windows-st'], required=True)
+    parser.add_argument('--lane', choices=['windows-mt', 'windows-st', 'linux-mt', 'linux-st'], required=True)
     parser.add_argument('--binary', type=Path, required=True)
     parser.add_argument('--owner-repo', type=Path, required=True)
     args = parser.parse_args()

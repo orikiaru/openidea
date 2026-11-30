@@ -251,6 +251,10 @@ void Error::ThrowIfFailed(int32_t iCode) const
 	{
 		sDescription += " " + sMessage;
 	}
+	if (iRowIndex)
+	{
+		sDescription += " row_index=" + std::to_string(*iRowIndex);
+	}
 	if (stCleanup.bFailed)
 	{
 		sDescription += " cleanup=" + IdentifierLabel(stCleanup.sStage) + " native=" + std::to_string(stCleanup.iNativeCode);

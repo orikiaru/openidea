@@ -358,8 +358,10 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckBatchCrud(OI::Db::Client& stMysql, co
 	}
 	vRows[0].iId = 1;
 	vRows[0].sName = "untouched";
+	vRows.push_back(vRows.front());
+	const auto vBefore = vRows;
 	iCode = co_await stMysql.Select(sTable, vRows, stError);
-	Expect(iBad, iCode == OI_ERR_NOT_FOUND && vRows[0].sName == "untouched", "batch missing key preserves output");
+	Expect(iBad, iCode == OI_ERR_NOT_FOUND && stError.iRowIndex == 1 && stError.sStage == "lookup_row" && vRows.size() == 3 && SameRow(vRows[0], vBefore[0]) && SameRow(vRows[1], vBefore[1]) && SameRow(vRows[2], vBefore[2]), "batch missing key preserves output");
 	LOG_TRACE("mysql all field types batch bad=%d", iBad);
 	co_return iBad;
 }
@@ -828,6 +830,9 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckMysqlRows(OI::Db::Client& stMysql, co
 		DbSample stKeptBroken = stUpserted;
 		const int32_t iBrokenLoad = co_await stMysql.Select(sTable, stKeptBroken, stError);
 		Expect(iBad, iBrokenLoad == OI_ERR_DECODE && SameRow(stKeptBroken, stUpserted), "mysql bad blob rejected");
+		std::vector<DbSample> vBrokenRows{stUpserted};
+		iStatus = co_await stMysql.Select(sTable, vBrokenRows, stError);
+		Expect(iBad, iStatus == OI_ERR_DECODE && stError.iRowIndex == 0 && stError.sStage == "decode_row" && vBrokenRows.size() == 1 && SameRow(vBrokenRows.front(), stUpserted), "batch decode identifies first row");
 	}
 	catch (const std::exception& stException)
 	{

@@ -574,6 +574,8 @@ OI::Coro::TaskResult<int32_t> Client::SelectByKey(Client stClient, std::string s
 		const int32_t iRead = ReadByKey(vResults[iIndex], vDecoded[iIndex]);
 		if (iRead != OI_OK)
 		{
+			stError.iRowIndex = iIndex;
+			stError.sStage = iRead == OI_ERR_NOT_FOUND ? "lookup_row" : "decode_row";
 			co_return iRead;
 		}
 	}

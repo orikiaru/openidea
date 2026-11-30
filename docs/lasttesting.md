@@ -21,24 +21,15 @@
 - 远程 Linux MT/ST 的 26 项业务、MySQL、静态路由和 ASan/UBSan 通过，但两路 `test-safety` 在 Python 3.12 因静态嵌套层数过多而失败，矩阵 `passed=false`、`completed=false`。MT/ST 修复后 safety 单独均通过（各 48 项，3 跳过），清理通过；ST 日志为 `st-safety-retest-20261126.log`。两机 localhost 双栈回退子检查因地址族环境受限未覆盖。MT CPU Xeon Platinum 8255C 2494.140 MHz，ST CPU Xeon Gold 6271C 2593.904 MHz；结果分别为 `mt-closure-full-20261126-194746`、`st-closure-full-20261126-194801`。
 - 两平台各路归属清理通过。Windows 真 MySQL 和静态路由两模式通过，记录在 `.local/mysql-final-windows-mt`、`.local/mysql-final-windows-st`。Windows ST 的阻塞唤醒专项为 100000 样本，trace 和 native 完整，结果含 `wake-metrics.json`；本轮不以不同机器的耗时设阈值。
 - 唤醒性能单线程专项：远程 Linux 的 100000 次串行空任务三轮平均分别为 13.590、13.840、13.800 微秒；真 MySQL 的 `mysql_direct_finish_to_resume` 为 1000 样本，p50/p95/p99 分别 15.241/25.457/32.247 微秒，逐段结果在 `st-wake-20261126-200353`。Windows ST 同一轮的串行空任务平均 39.265 微秒；独立 trace 的 `trace_total` p50/p95/p99 为 36.1/69.2/96.5 微秒。串行整链与独立打点采样分别记录，不将两者相减或混为同一测量。
-- Windows `web-stop` 单/多线程各做两轮 control、idle、stop：control 每轮完整接收 9437184 字节；idle 零退出后收到 RST；活跃响应停服每轮收到 8185 字节后 RST，诊断失败。结果位于 `.local/webstop-final-windows-mt`、`.local/webstop-final-windows-st`。这是已观察行为，停服是否应排空在途响应仍待定。
+- Windows `web-stop` 单/多线程各做两轮 control、idle、stop：control 每轮完整接收 9437184 字节；idle 零退出后收到 RST；活跃响应停服每轮收到 8185 字节后 RST，诊断失败。结果位于 `.local/webstop-final-windows-mt`、`.local/webstop-final-windows-st`。这是旧版已观察行为；现已确定有界排空合同，新行为的验收以当次结果为准。
 
-## 全量（2026-11-29，RPC 双待发停服）
+## 全量（2026-11-30，停服排空与数据库错误处理）
 
-受测基线 `22a8395a55b644b02431c80850d20b0ea960374d` 加工作区改动；主工作区与四个实际构建副本的 14 个非文档修改文件按排序路径 UTF-8、NUL、统一 LF 的文件内容、NUL 聚合 SHA-256 均为 `ad39290a72b2d3ebf374a8878959522cd3a3ccad0481fccfa80c9f1623acbdde`。四路 Release 全量通过，前后按归属清理均成功。Windows 使用 clean 构建和原生 Redis 8.10.3；WSL 使用本机 Ubuntu、GCC 13。两平台同为 AMD Ryzen 7 9800X3D 8 核机器，Windows CIM 采样 4700 MHz，WSL `/proc/cpuinfo` 采样 4699.902 MHz。
+受测 HEAD `b0d34a312a92bee4752bdbad0c56dcb28744cd78` 加工作区改动；Windows 原生 MSVC x64 Release 和远程 Linux GCC 13 Release 的单、多线程四路全量通过，测试前后归属清理均成功。Windows MT/ST 各 26 项通过、Unix 专属 `tcp-error-rearm` 跳过；Linux MT/ST 各 27/27 通过，两路 ASan/UBSan 通过。Windows 两路分别耗时 808.5、811.1 秒。Windows CPU 为 Intel Core i9-11900K，测后 CIM 3504 MHz；远程 MT 为 Xeon Platinum 8255C、采样 2494.140 MHz，ST 为 Xeon Gold 6271C、采样 2593.904 MHz。
 
-| 平台 | 线程 | `all` | 耗时 |
-| --- | --- | --- | ---: |
-| Windows MSVC x64 Release | 多线程 | 26 通过、1 跳过 | 591.1 秒 |
-| Windows MSVC x64 Release | 单线程 | 26 通过、1 跳过 | 599.4 秒 |
-| WSL Ubuntu GCC 13 Release | 多线程 | 27/27 通过 | 411.9 秒 |
-| WSL Ubuntu GCC 13 Release | 单线程 | 27/27 通过 | 404.9 秒 |
+Windows 结果在 `.local/verify-20261130-windows-mt/windows-mt` 和 `.local/verify-20261130-windows-st/windows-st`；远程 Linux 在 `~/openidea-test-results/verify-20261130-mt` 和 `~/openidea-test-results/verify-20261130-st`。四路 `summary.json` 均为 `passed=true`、`completed=true`、`restore_skipped=true`。工作区、Windows、远程和 WSL 测试副本的 `oi_poll.cpp`、`test_db.cpp` 内容哈希分别一致。
 
-Windows 跳过 Unix 专属 `tcp-error-rearm`，未选真 MySQL；WSL 两路真 MySQL、静态注册及纯协程 ASan/UBSan 均通过。Windows 结果位于 `.local/rpc-stop-queue-v2-windows-mt/windows-mt`、`.local/rpc-stop-queue-v2-windows-st/windows-st`；WSL MT 位于 `.local/rpc-stop-queue-v2/linux-mt`，ST 位于本机 `rpc-stop-queue-v2/linux-st`。全仓 clang-format 18.1.8 检查 236 文件通过；类图 11 个 Mermaid 块使用 Mermaid 11.17.2 和无界面 Edge 渲染 SVG 均通过。
-
-四路 `rpc-ingress` 的新版双请求探针均逐字输出 `rpc pending shutdown dial=-3 queued=2 results=-3/-3 late=-3 submitted=2 drops=2 outputs=734/735 held=0 bytes=0 empty=1 released=1 bad=0`，既有两个 TCP 停服探针也均通过；原残帧 390 毫秒阈值未修改。此前 WSL MT/ST 单请求原复现的修复前后 control、stop 对照各三次，具体数据见[修复记录](fixed.md#2026-11-29-rpc-正常停服清理)，不能将其视为本轮双请求实测。
-
-WSL MT 灵敏度对照在隔离测试副本中保留移除回调计数但故意跳过实际删除帧，独立二进制退出 255，输出 `rpc pending shutdown dial=-3 queued=2 results=-3/-3 late=-3 submitted=2 drops=2 outputs=734/735 held=2 bytes=80 empty=1 released=1 bad=1`；正式二进制同样输入为 `held=0 bytes=0 bad=0`。主树和正式测试二进制未改，反例结果位于 `.local/rpc-stop-review/mt-sensitivity/`。
+Windows 和 WSL Linux 的 MT/ST 分别运行 `web-stop`：慢读停止各两轮完整接收 9437184 字节、内容顺序正确且无读取错误；空闲连接正常 EOF；不读的连接各两轮约 5 秒内正常退出。结果在 `.local/verify-webstop-{windows,linux}-{mt,st}`。WSL MySQL 8.0.42 真服务 MT/ST 专项的行映射、批量全部字段、错误处理和最终结果均为 `bad=0`，日志在 `.local/verify-mysql-20261130-linux-mt/linux-mt/mt-mysql.log` 和 `.local/verify-mysql-20261130-linux-st/linux-st/st-mysql.log`。两路矩阵的后续 `--case mysql` 因未设置直接连接环境变量而失败，该重复调用不属于上面已通过的临时服务专项。
 
 ## 收包额度与解码预算复验（2026-11-25 晚，历史记录）
 

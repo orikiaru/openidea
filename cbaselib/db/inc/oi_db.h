@@ -239,6 +239,7 @@ struct Error
 	std::string sSqlState;
 	std::string sMessage;
 	CleanupError stCleanup;
+	std::optional<size_t> iRowIndex; // 批量查询中的失败位置，从 0 开始。
 	void ThrowIfFailed(int32_t iCode) const;
 };
 
