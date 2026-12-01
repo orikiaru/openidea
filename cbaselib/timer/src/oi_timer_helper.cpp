@@ -2,6 +2,9 @@
 #include "oi_timer_manager.h"
 #include "oi_duration.h"
 #include <chrono>
+#include <format>
+#include <sstream>
+#include <date.h>
 
 namespace OI
 {
@@ -130,6 +133,93 @@ int64_t SteadyMilliseconds()
 	return std::chrono::duration_cast<std::chrono::milliseconds>(
 	    std::chrono::steady_clock::now().time_since_epoch())
 	    .count();
+}
+
+std::optional<int64_t> ToUnixSeconds(const DateTime& stDate, int32_t iUtcOffsetMinutes)
+{
+	using namespace std::chrono;
+	if (stDate.iYear < 1 || stDate.iYear > 9999 || stDate.iMonth < 1 || stDate.iMonth > 12 ||
+	    stDate.iDay < 1 || stDate.iDay > 31 || stDate.iHour < 0 || stDate.iHour > 23 ||
+	    stDate.iMinute < 0 || stDate.iMinute > 59 || stDate.iSecond < 0 || stDate.iSecond > 59 ||
+	    iUtcOffsetMinutes <= -1440 || iUtcOffsetMinutes >= 1440)
+	{
+		return std::nullopt;
+	}
+	const auto stCalendar = year(stDate.iYear) / month(static_cast<unsigned>(stDate.iMonth)) / day(static_cast<unsigned>(stDate.iDay));
+	if (!stCalendar.ok())
+	{
+		return std::nullopt;
+	}
+	const auto stInstant = sys_seconds(sys_days(stCalendar)) + hours(stDate.iHour) + minutes(stDate.iMinute - iUtcOffsetMinutes) + seconds(stDate.iSecond);
+	return stInstant.time_since_epoch().count();
+}
+
+std::optional<DateTime> FromUnixSeconds(int64_t iTimestamp, int32_t iUtcOffsetMinutes)
+{
+	using namespace std::chrono;
+	if (iUtcOffsetMinutes <= -1440 || iUtcOffsetMinutes >= 1440)
+	{
+		return std::nullopt;
+	}
+	const auto stOffset = minutes(iUtcOffsetMinutes);
+	const auto stFirst = sys_seconds(sys_days(year(1) / January / 1)) - stOffset;
+	const auto stEnd = sys_seconds(sys_days(year(10000) / January / 1)) - stOffset;
+	if (iTimestamp < duration_cast<seconds>(stFirst.time_since_epoch()).count() ||
+	    iTimestamp >= duration_cast<seconds>(stEnd.time_since_epoch()).count())
+	{
+		return std::nullopt;
+	}
+	const auto stLocal = sys_seconds(seconds(iTimestamp)) + stOffset;
+	const auto stDay = floor<days>(stLocal);
+	const year_month_day stCalendar(stDay);
+	const hh_mm_ss stClock(stLocal - stDay);
+	return DateTime{int(stCalendar.year()), int(unsigned(stCalendar.month())), int(unsigned(stCalendar.day())),
+	    int(stClock.hours().count()), int(stClock.minutes().count()), int(stClock.seconds().count())};
+}
+
+std::optional<std::string> FormatUnixSeconds(int64_t iTimestamp, const std::string& sFormat)
+{
+	if (!FromUnixSeconds(iTimestamp) || sFormat.empty() ||
+	    sFormat.find_first_of("{}") != std::string::npos || sFormat.find(char(0)) != std::string::npos)
+	{
+		return std::nullopt;
+	}
+	const std::chrono::sys_seconds stInstant{std::chrono::seconds(iTimestamp)};
+	try
+	{
+		// 先输出一个字面百分号，使格式串开头的数字也按正文处理，而非 std::format 的字段宽度。
+		const std::string sPattern = "{:%%" + sFormat + "}";
+		auto sFormatted = std::vformat(std::locale::classic(), sPattern, std::make_format_args(stInstant));
+		sFormatted.erase(0, 1);
+		return sFormatted;
+	}
+	catch (const std::format_error&)
+	{
+		return std::nullopt;
+	}
+}
+
+std::optional<int64_t> ParseUnixSeconds(const std::string& sText, const std::string& sFormat)
+{
+	if (sFormat.empty() || sFormat.find(char(0)) != std::string::npos)
+	{
+		return std::nullopt;
+	}
+	std::istringstream stInput{sText};
+	stInput.imbue(std::locale::classic());
+	std::chrono::sys_seconds stInstant;
+	// 统一解析语义：GCC 13 缺少 chrono 解析，MSVC 的 sys_seconds 解析会归一化非法日期。
+	date::from_stream(stInput, sFormat.c_str(), stInstant);
+	if (stInput.fail() || stInput.rdbuf()->sgetc() != std::char_traits<char>::eof())
+	{
+		return std::nullopt;
+	}
+	const int64_t iParsed = stInstant.time_since_epoch().count();
+	if (!FromUnixSeconds(iParsed))
+	{
+		return std::nullopt;
+	}
+	return iParsed;
 }
 
 time_t GetTime()

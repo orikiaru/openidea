@@ -18,6 +18,9 @@ add_library(${LIBRARY_M} STATIC ${LIBSRC})
 target_include_directories(${LIBRARY} PUBLIC inc ../net/inc)
 target_include_directories(${LIBRARY_M} PUBLIC inc ../net/inc)
 
+target_include_directories(${LIBRARY} SYSTEM PRIVATE ../3rd/date)
+target_include_directories(${LIBRARY_M} SYSTEM PRIVATE ../3rd/date)
+
 target_compile_options(${LIBRARY} PUBLIC ${_CXX_OPTION_})
 target_compile_options(${LIBRARY_M} PUBLIC ${_CXX_OPTION_})
 

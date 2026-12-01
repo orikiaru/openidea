@@ -54,3 +54,36 @@ libuv 到点调用 `OnSignal`，`OnSignal` 在 poll 线程上直接执行 `Updat
 应用层时长只有 `OI::Timer::MS`。`Milliseconds`、`Seconds`、`Minutes`、`Hours`、`Days` 在构造时换成毫秒。单调钟用 `SteadyMilliseconds()`，不受系统校时影响。
 
 Redis 的超时不走这条时间轮，另有一个 200 毫秒的周期定时器扫等待队列，超时来自 `RedisClient.timeout_ms`。`RedisExpire` 的参数也是 `MS`，发给 Redis 的 `EXPIRE` 用整秒。RPC 超时由 `RpcCallManager::OnTickUpdate` 每跳扫描：分桶仍按 200 毫秒刻度，桶内按精确截止时间判断，计时用 `OI::Timer::SteadyMilliseconds`。多线程下扫描协程在工人线程，单线程在 poll 线程的运行队列。超时精度取决于时间轮一跳（`offset_ms`，正常 10–50 毫秒）。
+
+## 日历时间与 Unix 秒
+
+`OI::Timer::DateTime` 表示年月日和时分秒，年份范围为 1 到 9999。`ToUnixSeconds` 将日历时间转为有符号 Unix 秒，`FromUnixSeconds` 反向转换；1970 年之前可使用负 Unix 秒。两者默认按 UTC 转换，也可传固定时差分钟数，东八区传 `480`，范围为开区间 `(-1440, 1440)`。固定时差不包含夏令时规则。
+
+四个转换接口均直接返回 `std::optional`：成功时包含结果，输入无效或结果超出支持范围时为 `std::nullopt`。例如：
+
+```cpp
+OI::Timer::DateTime stDate{1970, 1, 1, 8, 0, 0};
+auto stTimestamp = OI::Timer::ToUnixSeconds(stDate, 480);
+if (stTimestamp)
+{
+    // *stTimestamp 为 0；按同一固定时差转换回来。
+    auto stResult = OI::Timer::FromUnixSeconds(*stTimestamp, 480);
+}
+```
+
+`FormatUnixSeconds` 和 `ParseUnixSeconds` 的字符串参数使用 `const std::string&`，按 C++20 chrono 的百分号格式转换，格式默认是 `%F %T`。例如 `%F` 是日期、`%T` 是时分秒、`%S` 是秒、`%m` 是月、`%M` 是分、`%z` 是数字时差、`%%` 是字面百分号。不要使用非标准的 `%s`。格式化输出 UTC；解析时 `%z` 的数值时差计入结果，未指定时按 UTC。解析必须提供完整日期，日期没有时间时按午夜处理，且输入须全部消费。
+
+```cpp
+auto stText = OI::Timer::FormatUnixSeconds(0);
+if (stText)
+{
+    // *stText 为 "1970-01-01 00:00:00"。
+    auto stTimestamp = OI::Timer::ParseUnixSeconds(*stText);
+    if (stTimestamp)
+    {
+        // *stTimestamp 为 0。
+    }
+}
+```
+
+解析在各平台统一使用私有的 MIT 许可 HowardHinnant/date v3.0.3 头文件；应用层仍使用上述接口。

@@ -22,6 +22,7 @@
 #include "oi_redis.h"
 #include "oi_poll.h"
 #include "oi_net_session.h"
+#include "oi_timer_helper.h"
 #include "oi_timer_manager.h"
 #include "oi_framework_timer.h"
 #include <uv.h>
@@ -737,5 +738,45 @@ void TestTimer::WatchUpdate(bool bWatch)
 // 定时器回调抛异常后其余回调仍执行；跳更新和秒更新不重叠，挂起期间到点的跳跳过不补。
 OI::Coro::TaskResult<int> TestTimer::Run()
 {
+	using namespace OI::Timer;
+	struct Example
+	{
+		DateTime stDate;
+		int32_t iOffset;
+		int64_t iSeconds;
+	};
+	const Example vCases[] = {
+	    {{1970, 1, 1}, 0, 0}, {{1970, 1, 1, 8}, 480, 0}, {{1969, 12, 31, 23, 59, 59}, 0, -1},
+	    {{2000, 2, 29, 12, 34, 56}, 0, 951827696}, {{1, 1, 1}, 0, -62135596800LL},
+	    {{9999, 12, 31, 23, 59, 59}, 0, 253402300799LL}};
+	for (const auto& stCase : vCases)
+	{
+		const auto& stDate = stCase.stDate;
+		const auto stDecoded = FromUnixSeconds(stCase.iSeconds, stCase.iOffset);
+		if (ToUnixSeconds(stDate, stCase.iOffset) != stCase.iSeconds || !stDecoded ||
+		    stDecoded->iYear != stDate.iYear || stDecoded->iMonth != stDate.iMonth || stDecoded->iDay != stDate.iDay ||
+		    stDecoded->iHour != stDate.iHour || stDecoded->iMinute != stDate.iMinute || stDecoded->iSecond != stDate.iSecond)
+		{
+			LOG_ERROR("unix seconds round trip failed timestamp=%lld", (long long)stCase.iSeconds);
+			co_return 1;
+		}
+	}
+	if (ToUnixSeconds({1900, 2, 29}) || ToUnixSeconds({2024, 4, 31}) || ToUnixSeconds({2024, 1, 1, 0, 0, 60}) ||
+	    FromUnixSeconds(INT64_MIN) || FromUnixSeconds(INT64_MAX) || FromUnixSeconds(0, 1440))
+	{
+		LOG_ERROR("unix seconds invalid input check failed");
+		co_return 1;
+	}
+	if (FormatUnixSeconds(0) != "1970-01-01 00:00:00" || ParseUnixSeconds("1970-01-01 00:00:00") != 0 ||
+	    FormatUnixSeconds(0, "24/%F") != "24/1970-01-01" ||
+	    FormatUnixSeconds(-1, "%F %T %z %%") != "1969-12-31 23:59:59 +0000 %" ||
+	    ParseUnixSeconds("1970-01-01 08:00:00 +0800", "%F %T %z") != 0 ||
+	    FormatUnixSeconds(0, "%T-%S") != "00:00:00-00" || FormatUnixSeconds(0, "%s") ||
+	    ParseUnixSeconds("00:00:00-00", "%T-%S") || ParseUnixSeconds("2023-02-29", "%F") ||
+	    ParseUnixSeconds("2024-02-29x", "%F"))
+	{
+		LOG_ERROR("unix seconds format or parse failed");
+		co_return 1;
+	}
 	co_return co_await CheckTimerExceptions();
 }

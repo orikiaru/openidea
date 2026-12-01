@@ -1,6 +1,8 @@
 #pragma once
 #include <time.h>
 #include <stdint.h>
+#include <string>
+#include <optional>
 #include <sys/time.h>
 
 namespace OI
@@ -32,6 +34,24 @@ struct TimeMark
 	{
 	}
 };
+
+struct DateTime
+{
+	int32_t iYear = 0;
+	int32_t iMonth = 0;
+	int32_t iDay = 0;
+	int32_t iHour = 0;
+	int32_t iMinute = 0;
+	int32_t iSecond = 0;
+};
+
+// Unix 秒，默认 UTC。固定时差按分钟，东八区传 480。失败返回 std::nullopt。
+std::optional<int64_t> ToUnixSeconds(const DateTime& stDate, int32_t iUtcOffsetMinutes = 0);
+std::optional<DateTime> FromUnixSeconds(int64_t iTimestamp, int32_t iUtcOffsetMinutes = 0);
+
+// C++20 chrono 百分号格式，输出 UTC；解析时 %z 的数值时差计入时间戳。
+std::optional<std::string> FormatUnixSeconds(int64_t iTimestamp, const std::string& sFormat = "%F %T");
+std::optional<int64_t> ParseUnixSeconds(const std::string& sText, const std::string& sFormat = "%F %T");
 
 time_t GetTime();
 tm GetLocalTime();
