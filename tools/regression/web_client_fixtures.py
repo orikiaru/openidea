@@ -130,8 +130,8 @@ class UrlRegressionHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def respond(self, body):
-        self.send_response(200)
+    def respond(self, body, status=200):
+        self.send_response(status)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -155,6 +155,17 @@ class UrlRegressionHandler(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         self.respond(body)
 
+    def do_DELETE(self):
+        self.server.deletes.append((self.path, self.headers.get("X-Request-Tag"),
+                                    self.headers.get("Content-Length"), self.headers.get("Transfer-Encoding")))
+        if self.path == "/resource?mode=1&tag=a%20b":
+            self.send_response(204)
+            self.end_headers()
+        elif self.path == "/missing":
+            self.respond(b"missing", 404)
+        else:
+            self.respond(b"deleted")
+
 
 def check_url_client(work, cfg):
     fixture_dir = REPO / "tools/fixtures/https"
@@ -168,6 +179,7 @@ def check_url_client(work, cfg):
             server.daemon_threads = True
             server.requests = []
             server.responses = []
+            server.deletes = []
             server.slow_started = threading.Event()
             server.fast_done = threading.Event()
             if secure:
@@ -192,6 +204,10 @@ def check_url_client(work, cfg):
         response_order = [path for path, _ in plain.responses if path in ("/fast", "/slow")]
         assert response_order == ["/fast", "/slow"], (plain.responses, client.stdout, client.stderr)
         assert [path for path, _ in secure.requests] == ["/tls"], secure.requests
+        assert plain.deletes == [("/resource?mode=1&tag=a%20b", None, None, None)], plain.deletes
+        assert secure.deletes == [("/missing", None, None, None),
+                                  ("/resource?id=1%2F2", "cleanup", None, None)], secure.deletes
+        print("HTTP DELETE PASS: bound client, HTTPS URL, headers, query, 204/404 and body validation", flush=True)
         print("URL client PASS: shared reuse, fresh, concurrent requests, TLS trust isolation", flush=True)
     finally:
         for server in servers:

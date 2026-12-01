@@ -1472,6 +1472,13 @@ Call Client::GetUrl(std::string_view sUrl, const ClientOptions& stOptions)
 	return SendUrl(sUrl, Request{}, stOptions);
 }
 
+Call Client::DeleteUrl(std::string_view sUrl, const ClientOptions& stOptions)
+{
+	Request stRequest;
+	stRequest.sMethod = "DELETE";
+	return SendUrl(sUrl, stRequest, stOptions);
+}
+
 Call Client::PostUrl(std::string_view sUrl, const std::string& sBody, const std::string& sContentType, const ClientOptions& stOptions)
 {
 	Request stRequest;
@@ -1561,6 +1568,14 @@ Call Client::Get(const std::string& sPath, const std::vector<std::pair<std::stri
 	return Send(stRequest);
 }
 
+Call Client::Delete(const std::string& sPath, const std::vector<std::pair<std::string, std::string>>& vQuery)
+{
+	Request stRequest;
+	stRequest.sMethod = "DELETE";
+	stRequest.sPath = QueryTarget(sPath, vQuery);
+	return Send(stRequest);
+}
+
 Call Client::Post(const std::string& sPath, const std::string& sBodyLocal, const std::string& sContentType)
 {
 	Request stRequest;
@@ -1608,7 +1623,8 @@ Call Client::Build(const Request& stRequest, std::string_view sPath) const
 		return Call(pRequest);
 	}
 	const bool bPost = stRequest.sMethod == "POST";
-	if ((!bPost && stRequest.sMethod != "GET") || (!bPost && (!stRequest.sBody.empty() || stRequest.pBodySource)) ||
+	const bool bSupportedMethod = bPost || stRequest.sMethod == "GET" || stRequest.sMethod == "DELETE";
+	if (!bSupportedMethod || (!bPost && (!stRequest.sBody.empty() || stRequest.pBodySource)) ||
 	    (stRequest.pBodySource && !stRequest.sBody.empty()) ||
 	    !HeaderFields::ValidForSend(stRequest))
 	{

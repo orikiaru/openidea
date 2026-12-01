@@ -62,6 +62,7 @@ class Client
 
   public:
 	static Call GetUrl(std::string_view sUrl, const ClientOptions& stOptions = {});
+	static Call DeleteUrl(std::string_view sUrl, const ClientOptions& stOptions = {});
 	static Call PostUrl(std::string_view sUrl, const std::string& sBody, const std::string& sContentType, const ClientOptions& stOptions = {});
 	static Call SendUrl(std::string_view sUrl, const Request& stRequest, const ClientOptions& stOptions = {});
 	Client(const std::string& sHost, int32_t iPort, int32_t iTimeoutMilliseconds = 5000, bool bReuse = true);
@@ -71,6 +72,8 @@ class Client
 
 	// 发 GET。查询参数按百分号编码。
 	Call Get(const std::string& sPath, const std::vector<std::pair<std::string, std::string>>& vQuery = {});
+	// 发无正文的 DELETE。查询参数与 GET 一样按百分号编码。
+	Call Delete(const std::string& sPath, const std::vector<std::pair<std::string, std::string>>& vQuery = {});
 	// 发 POST。正文按字节送出，Content-Type 用调用方给的。
 	Call Post(const std::string& sPath, const std::string& sBody, const std::string& sContentType);
 };

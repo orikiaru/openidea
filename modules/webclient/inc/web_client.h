@@ -17,6 +17,7 @@ class WebClient
 	static OI::Coro::Task DisconnectQueue(std::string sBase, std::string sControl, OI::Http::Response& stSecond, OI::Http::Response& stReady, OI::Http::Response& stProbe, OI::Http::Response& stRelease);
 	static OI::Coro::Task DisconnectRelease(std::string sBase, std::string sControl, OI::Http::Response& stProbe, OI::Http::Response& stRelease);
 	static OI::Coro::Task UrlGet(std::string sUrl, OI::Http::Response& stResponse);
+	static OI::Coro::TaskResult<int32_t> CheckDelete(int32_t iPort, const std::string& sTlsBase, const OI::Http::ClientOptions& stOptions);
 	static OI::Coro::Task RunUrlRegression(int32_t iPort, int32_t iTlsPort, const std::string& sCaFile);
 	static OI::Coro::Task TlsGet(OI::Http::Client& stClient, OI::Http::Response& stResponse);
 	static OI::Coro::Task RunTlsRegression(const std::string& sHost, int32_t iPort, const std::string& sCaFile, const std::string& sCase, int32_t iStallPort);

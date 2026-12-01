@@ -23,13 +23,13 @@
 - 唤醒性能单线程专项：远程 Linux 的 100000 次串行空任务三轮平均分别为 13.590、13.840、13.800 微秒；真 MySQL 的 `mysql_direct_finish_to_resume` 为 1000 样本，p50/p95/p99 分别 15.241/25.457/32.247 微秒，逐段结果在 `st-wake-20261126-200353`。Windows ST 同一轮的串行空任务平均 39.265 微秒；独立 trace 的 `trace_total` p50/p95/p99 为 36.1/69.2/96.5 微秒。串行整链与独立打点采样分别记录，不将两者相减或混为同一测量。
 - Windows `web-stop` 单/多线程各做两轮 control、idle、stop：control 每轮完整接收 9437184 字节；idle 零退出后收到 RST；活跃响应停服每轮收到 8185 字节后 RST，诊断失败。结果位于 `.local/webstop-final-windows-mt`、`.local/webstop-final-windows-st`。这是旧版已观察行为；现已确定有界排空合同，新行为的验收以当次结果为准。
 
-## 全量（2026-11-30，停服排空与数据库错误处理）
+## 全量（2026-12-02，HTTP DELETE）
 
-受测 HEAD `b0d34a312a92bee4752bdbad0c56dcb28744cd78` 加工作区改动；Windows 原生 MSVC x64 Release 和远程 Linux GCC 13 Release 的单、多线程四路全量通过，测试前后归属清理均成功。Windows MT/ST 各 26 项通过、Unix 专属 `tcp-error-rearm` 跳过；Linux MT/ST 各 27/27 通过，两路 ASan/UBSan 通过。Windows 两路分别耗时 808.5、811.1 秒。Windows CPU 为 Intel Core i9-11900K，测后 CIM 3504 MHz；远程 MT 为 Xeon Platinum 8255C、采样 2494.140 MHz，ST 为 Xeon Gold 6271C、采样 2593.904 MHz。
+受测基线 `a2b2e83e0c08b48f82631060cf51ba39b82e8e2a` 加 5 个源码和用例文件；主工作树与四路副本的 LF 内容摘要均为 `81c7992d752a619d63aad1f754b8fa8bee0821fd62c598589ad1f8f0bd19eb67`。Windows 原生和本机 WSL Linux 单、多线程四路全量通过，测试前后按归属清理成功。CPU 为 AMD Ryzen 7 9800X3D，Windows CIM 读数 4700 MHz，WSL 采样 4699.897 MHz。
 
-Windows 结果在 `.local/verify-20261130-windows-mt/windows-mt` 和 `.local/verify-20261130-windows-st/windows-st`；远程 Linux 在 `~/openidea-test-results/verify-20261130-mt` 和 `~/openidea-test-results/verify-20261130-st`。四路 `summary.json` 均为 `passed=true`、`completed=true`、`restore_skipped=true`。工作区、Windows、远程和 WSL 测试副本的 `oi_poll.cpp`、`test_db.cpp` 内容哈希分别一致。
-
-Windows 和 WSL Linux 的 MT/ST 分别运行 `web-stop`：慢读停止各两轮完整接收 9437184 字节、内容顺序正确且无读取错误；空闲连接正常 EOF；不读的连接各两轮约 5 秒内正常退出。结果在 `.local/verify-webstop-{windows,linux}-{mt,st}`。WSL MySQL 8.0.42 真服务 MT/ST 专项的行映射、批量全部字段、错误处理和最终结果均为 `bad=0`，日志在 `.local/verify-mysql-20261130-linux-mt/linux-mt/mt-mysql.log` 和 `.local/verify-mysql-20261130-linux-st/linux-st/st-mysql.log`。两路矩阵的后续 `--case mysql` 因未设置直接连接环境变量而失败，该重复调用不属于上面已通过的临时服务专项。
+- Windows MT/ST 分别 26 项通过、Unix 专属项跳过，耗时 604.5/617.1 秒；WSL Linux MT/ST 各 27/27 通过，耗时 358.2/351.6 秒。WSL 两路真实 MySQL、静态注册和纯协程 ASan/UBSan 通过；236 个自有 C++ 文件格式检查通过。
+- 四路均输出 `HTTP DELETE PASS: bound client, HTTPS URL, headers, query, 204/404 and body validation`，覆盖 HTTP/HTTPS、响应正文及无请求正文约束。Windows 两路 localhost 解析顺序为 IPv6、IPv4，IPv4-only 首次请求回退通过；WSL localhost 只解析 IPv4，双栈回退子场景受环境限制未覆盖，IPv6 直连通过。
+- WSL 首轮因传入不存在的 Redis 可执行路径失败，保留结果后使用实际 Redis 路径完整重跑，以上为重跑结果。
 
 ## 收包额度与解码预算复验（2026-11-25 晚，历史记录）
 

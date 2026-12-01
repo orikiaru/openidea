@@ -356,6 +356,46 @@ OI::Coro::Task WebClient::UrlGet(std::string sUrl, OI::Http::Response& stRespons
 	stResponse = co_await OI::Http::Client::GetUrl(std::move(sUrl));
 }
 
+OI::Coro::TaskResult<int32_t> WebClient::CheckDelete(int32_t iPort, const std::string& sTlsBase, const OI::Http::ClientOptions& stOptions)
+{
+	OI::Http::Client stClient("127.0.0.1", iPort);
+	const std::vector<std::pair<std::string, std::string>> vQuery{{"tag", "a b"}};
+	auto stDeleted = co_await stClient.Delete("/resource?mode=1", vQuery);
+	if (stDeleted.iCode != OI_OK || stDeleted.iStatus != 204 || !stDeleted.sBody.empty())
+	{
+		LOG_ERROR("DELETE 204 failed code=%d status=%d", stDeleted.iCode, stDeleted.iStatus);
+		co_return 1;
+	}
+	auto stMissing = co_await OI::Http::Client::DeleteUrl(sTlsBase + "/missing", stOptions);
+	if (stMissing.iCode != OI_OK || stMissing.iStatus != 404 || stMissing.sBody != "missing")
+	{
+		LOG_ERROR("DELETE 404 failed code=%d status=%d", stMissing.iCode, stMissing.iStatus);
+		co_return 1;
+	}
+	OI::Http::Request stRequest;
+	stRequest.sMethod = "DELETE";
+	stRequest.vHeaders.emplace_back("X-Request-Tag", "cleanup");
+	stRequest.mQuery.Add("id", "1/2");
+	auto stCustom = co_await OI::Http::Client::SendUrl(sTlsBase + "/resource", stRequest, stOptions);
+	if (stCustom.iCode != OI_OK || stCustom.iStatus != 200 || stCustom.sBody != "deleted")
+	{
+		LOG_ERROR("custom DELETE failed code=%d status=%d", stCustom.iCode, stCustom.iStatus);
+		co_return 1;
+	}
+	stRequest.sPath = "/invalid-body";
+	stRequest.sBody = "payload";
+	auto stInvalidBody = co_await stClient.Send(stRequest);
+	stRequest.sBody.clear();
+	stRequest.pBodySource = std::make_shared<WebTestSource>(16);
+	auto stInvalidStream = co_await stClient.Send(stRequest);
+	if (stInvalidBody.iCode != OI_ERR_INVALID_ARGUMENT || stInvalidStream.iCode != OI_ERR_INVALID_ARGUMENT)
+	{
+		LOG_ERROR("DELETE body validation failed fixed=%d stream=%d", stInvalidBody.iCode, stInvalidStream.iCode);
+		co_return 1;
+	}
+	co_return 0;
+}
+
 OI::Coro::Task WebClient::RunUrlRegression(int32_t iPort, int32_t iTlsPort, const std::string& sCaFile)
 {
 	const std::string sBase = "http://127.0.0.1:" + std::to_string(iPort);
@@ -382,6 +422,7 @@ OI::Coro::Task WebClient::RunUrlRegression(int32_t iPort, int32_t iTlsPort, cons
 	stOptions.sCaFile = sCaFile;
 	stOptions.iTimeoutMilliseconds = 1500;
 	auto stTls = co_await OI::Http::Client::GetUrl(sTlsBase + "/tls", stOptions);
+	iBad += co_await CheckDelete(iPort, sTlsBase, stOptions);
 	OI::Http::ClientOptions stUntrusted;
 	stUntrusted.iTimeoutMilliseconds = 1500;
 	auto stTlsUntrusted = co_await OI::Http::Client::GetUrl(sTlsBase + "/untrusted", stUntrusted);
