@@ -613,7 +613,8 @@ class RegressionCleanupTests(unittest.TestCase):
              patch.object(self.web, "IPv6HttpServer", return_value=fixture), \
              patch.object(self.web.http.server, "ThreadingHTTPServer", return_value=fixture), \
              patch.object(self.web, "stream_response_fixture", return_value=contextlib.nullcontext(12345)), \
-             patch.multiple(self.web, check_http_pool=Mock(), check_http_disconnect=Mock(),
+             patch.multiple(self.web, temporary_https_certificates=Mock(return_value=contextlib.nullcontext()),
+                            check_http_pool=Mock(), check_http_disconnect=Mock(),
                             check_http_bodyless=Mock(), check_url_client=Mock(), check_https=Mock(),
                             check_web_transport=Mock(), check_web_json=Mock(), check_web_stream_length=Mock()), \
              patch.object(self.web.threading, "Thread") as thread, \

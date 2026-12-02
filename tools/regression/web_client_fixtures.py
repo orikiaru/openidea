@@ -3,14 +3,17 @@ import contextlib
 import http.client
 import http.server
 import json
+import shutil
 import socket
 import socketserver
 import ssl
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.parse
+from pathlib import Path
 from regression_platform import WINDOWS, SUFFIX
 from .procs import REPO
 
@@ -167,8 +170,43 @@ class UrlRegressionHandler(http.server.BaseHTTPRequestHandler):
             self.respond(b"deleted")
 
 
-def check_url_client(work, cfg):
-    fixture_dir = REPO / "tools/fixtures/https"
+@contextlib.contextmanager
+def temporary_https_certificates():
+    openssl = shutil.which("openssl")
+    if not openssl and WINDOWS:
+        git = shutil.which("git")
+        if git:
+            bundled = Path(git).resolve().parents[1] / "usr/bin/openssl.exe"
+            if bundled.is_file():
+                openssl = str(bundled)
+    if not openssl:
+        raise RuntimeError("web regression requires the OpenSSL CLI on PATH or Git for Windows")
+
+    with tempfile.TemporaryDirectory(prefix="oi-https-") as directory:
+        root = Path(directory)
+        config = root / "openssl.cnf"
+        config.write_text("[req]\ndistinguished_name=dn\n[dn]\n[ca]\n"
+                          "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\n"
+                          "[server]\nbasicConstraints=critical,CA:FALSE\n"
+                          "keyUsage=critical,digitalSignature,keyEncipherment\n"
+                          "extendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost\n", encoding="ascii")
+
+        def run(*args):
+            subprocess.run([openssl, *args], cwd=root, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, check=True, timeout=30)
+
+        req = ("req", "-config", "openssl.cnf", "-new", "-newkey", "rsa:2048", "-nodes", "-sha256")
+        run(*req, "-x509", "-extensions", "ca", "-days", "2", "-subj", "/CN=Regression CA",
+            "-keyout", "ca.key", "-out", "ca.pem")
+        run(*req, "-subj", "/CN=localhost", "-keyout", "server.key", "-out", "server.csr")
+        run("x509", "-req", "-in", "server.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+            "-set_serial", "1", "-days", "2", "-sha256", "-extfile", "openssl.cnf",
+            "-extensions", "server", "-out", "server.pem")
+        (root / "ca.key").unlink()
+        yield root
+
+
+def check_url_client(work, cfg, fixture_dir):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(str(fixture_dir / "server.pem"), str(fixture_dir / "server.key"))
     servers = []
@@ -513,8 +551,7 @@ class HttpsRegressionHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
-def check_https(work, cfg):
-    fixture_dir = REPO / "tools/fixtures/https"
+def check_https(work, cfg, fixture_dir):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(str(fixture_dir / "server.pem"), str(fixture_dir / "server.key"))
     names = []

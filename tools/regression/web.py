@@ -31,6 +31,7 @@ from .web_client_fixtures import (
     check_https,
     check_url_client,
     stream_response_fixture,
+    temporary_https_certificates,
 )
 
 
@@ -145,8 +146,9 @@ def run_web(args):
                 check_http_pool(work, cfg)
                 check_http_disconnect(work, cfg)
                 check_http_bodyless(work, cfg)
-                check_url_client(work, cfg)
-                check_https(work, cfg)
+                with temporary_https_certificates() as certificates:
+                    check_url_client(work, cfg, certificates)
+                    check_https(work, cfg, certificates)
                 check_web_transport(port, root / "server.out")
                 check_web_json(port)
                 check_web_stream_length(port)
