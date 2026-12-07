@@ -361,8 +361,12 @@ const char* Reason(int iStatus)
 		return "OK";
 	case 400:
 		return "Bad Request";
+	case 401:
+		return "Unauthorized";
 	case 404:
 		return "Not Found";
+	case 409:
+		return "Conflict";
 	case 413:
 		return "Content Too Large";
 	case 417:
@@ -373,6 +377,8 @@ const char* Reason(int iStatus)
 		return "Internal Server Error";
 	case 502:
 		return "Bad Gateway";
+	case 503:
+		return "Service Unavailable";
 	default:
 		return "";
 	}
@@ -469,18 +475,11 @@ class ServerSession final : public Net::NetSession
 		}
 	};
 
-	static Coro::Task Dispatch(std::unique_ptr<Completion> pDone, ServerManager::Handler fnHandler, Request stRequest)
+	static Coro::Task Dispatch(std::unique_ptr<Completion> pDone, Request stRequest)
 	{
 		try
 		{
-			if (fnHandler)
-			{
-				co_await fnHandler(stRequest, pDone->stReply);
-			}
-			else
-			{
-				pDone->stReply.iStatus = 404;
-			}
+			co_await pDone->pServer->Handle(stRequest, pDone->stReply);
 		}
 		catch (...)
 		{
@@ -663,7 +662,6 @@ class ServerSession final : public Net::NetSession
 			return;
 		}
 		m_bBusy = true;
-		auto fnHandler = m_stServer.Find(m_stFrame.stRequest);
 		auto pDone = std::make_unique<Completion>();
 		pDone->stReply.iStatus = 200;
 		pDone->stReply.iCode = OI_OK;
@@ -685,9 +683,9 @@ class ServerSession final : public Net::NetSession
 		pDone->stCall.pArgument = pDone.get();
 		auto stRequest = std::move(m_stFrame.stRequest);
 		m_stFrame = {};
-		Coro::StartTask([fnHandler, pDone = std::move(pDone), stRequest = std::move(stRequest)]() mutable
+		Coro::StartTask([pDone = std::move(pDone), stRequest = std::move(stRequest)]() mutable
 		{
-			return Dispatch(std::move(pDone), fnHandler, std::move(stRequest));
+			return Dispatch(std::move(pDone), std::move(stRequest));
 		});
 	}
 
@@ -798,26 +796,169 @@ void ServerManager::OnAddSession(Net::Session* pSession)
 	}
 }
 
+namespace
+{
+Middleware::Handler AdaptHandler(ServerManager::Handler fnHandler)
+{
+	if (!fnHandler)
+	{
+		throw std::invalid_argument("empty HTTP handler");
+	}
+	return [fnHandler = std::move(fnHandler)](Context& stContext)
+	{
+		return fnHandler(stContext.stRequest, stContext.stReply);
+	};
+}
+
+Coro::Task NotFound(Context& stContext)
+{
+	stContext.stReply.iStatus = 404;
+	co_return;
+}
+
+Middleware::Handler WrapHandler(const Middleware::Wrap& fnWrap, Middleware::Handler fnNext)
+{
+	if (!fnWrap)
+	{
+		throw std::invalid_argument("empty HTTP middleware");
+	}
+	auto fnHandler = fnWrap(std::move(fnNext));
+	if (!fnHandler)
+	{
+		throw std::invalid_argument("empty wrapped HTTP handler");
+	}
+	return fnHandler;
+}
+}
+
+void ServerManager::AddRoute(std::string sMethod, std::string sPath, Middleware::Handler fnHandler, SinkFactory fnFactory)
+{
+	if (!m_mRoutes.emplace(std::make_pair(std::move(sMethod), std::move(sPath)), Route{std::move(fnHandler), fnFactory}).second)
+	{
+		throw std::logic_error("duplicate HTTP route");
+	}
+}
+
 void ServerManager::Register(std::string sMethod, std::string sPath, Handler fnHandler)
 {
-	if (!fnHandler || !m_mRoutes.emplace(std::make_pair(std::move(sMethod), std::move(sPath)), Route{fnHandler, nullptr}).second)
-	{
-		throw std::logic_error("invalid or duplicate HTTP route");
-	}
+	AddRoute(std::move(sMethod), std::move(sPath), AdaptHandler(std::move(fnHandler)), nullptr);
 }
 
 ServerManager::Handler ServerManager::Find(const Request& stRequest) const
 {
-	auto it = m_mRoutes.find({stRequest.sMethod, stRequest.sPath});
-	return it == m_mRoutes.end() ? nullptr : it->second.fnHandler;
+	if (!m_mRoutes.contains({stRequest.sMethod, stRequest.sPath}))
+	{
+		return nullptr;
+	}
+	return std::bind_front(&ServerManager::Handle, this);
+}
+
+void ServerManager::Register(std::string sMethod, std::string sPath, Middleware::Handler fnHandler,
+    std::initializer_list<Middleware::Wrap> vMiddleware)
+{
+	if (!fnHandler)
+	{
+		throw std::invalid_argument("empty HTTP handler");
+	}
+	for (auto it = std::rbegin(vMiddleware); it != std::rend(vMiddleware); ++it)
+	{
+		fnHandler = WrapHandler(*it, std::move(fnHandler));
+	}
+	AddRoute(std::move(sMethod), std::move(sPath), std::move(fnHandler), nullptr);
 }
 
 void ServerManager::RegisterStream(std::string sMethod, std::string sPath, SinkFactory fnFactory, Handler fnHandler)
 {
-	if (!fnFactory || !fnHandler || !m_mRoutes.emplace(std::make_pair(std::move(sMethod), std::move(sPath)), Route{fnHandler, fnFactory}).second)
+	if (!fnFactory)
 	{
-		throw std::logic_error("invalid or duplicate HTTP streaming route");
+		throw std::invalid_argument("empty HTTP streaming sink factory");
 	}
+	AddRoute(std::move(sMethod), std::move(sPath), AdaptHandler(std::move(fnHandler)), fnFactory);
+}
+
+void ServerManager::Use(Middleware::Wrap fnWrap)
+{
+	Use("/", {std::move(fnWrap)});
+}
+
+void ServerManager::Use(std::initializer_list<Middleware::Wrap> vMiddleware)
+{
+	Use("/", vMiddleware);
+}
+
+void ServerManager::Use(std::string sPrefix, Middleware::Wrap fnWrap)
+{
+	Use(std::move(sPrefix), {std::move(fnWrap)});
+}
+
+void ServerManager::Use(std::string sPrefix, std::initializer_list<Middleware::Wrap> vMiddleware)
+{
+	if (sPrefix.empty() || sPrefix.front() != '/' || sPrefix.find("//") != std::string::npos ||
+	    sPrefix.find_first_of("?#") != std::string::npos)
+	{
+		throw std::invalid_argument("invalid HTTP middleware prefix");
+	}
+	if (sPrefix.back() == '/')
+	{
+		sPrefix.pop_back();
+	}
+	auto& stGroup = m_mGroups.try_emplace(sPrefix, Group{sPrefix.size(), {}}).first->second;
+	const size_t iPrevious = stGroup.vHandlers.size();
+	try
+	{
+		for (const auto& fnWrap : vMiddleware)
+		{
+			auto fnNext = std::bind_front(&ServerManager::NextLayer, this, std::cref(stGroup), stGroup.vHandlers.size() + 1);
+			stGroup.vHandlers.push_back(WrapHandler(fnWrap, std::move(fnNext)));
+		}
+	}
+	catch (...)
+	{
+		stGroup.vHandlers.resize(iPrevious);
+		throw;
+	}
+}
+
+Coro::Task ServerManager::Handle(const Request& stRequest, Response& stReply) const
+{
+	Context stContext(stRequest, stReply);
+	co_await NextGroup(0, stContext);
+}
+
+Coro::Task ServerManager::NextGroup(size_t iLength, Context& stContext) const
+{
+	const std::string_view sPath = stContext.stRequest.sPath;
+	while (!m_mGroups.empty() && iLength <= sPath.size())
+	{
+		auto it = m_mGroups.find(sPath.substr(0, iLength));
+		if (it != m_mGroups.end() && !it->second.vHandlers.empty())
+		{
+			return it->second.vHandlers.front()(stContext);
+		}
+		if (iLength == sPath.size())
+		{
+			break;
+		}
+		iLength = std::min(sPath.find('/', iLength + 1), sPath.size());
+	}
+	auto it = m_mRoutes.find({stContext.stRequest.sMethod, stContext.stRequest.sPath});
+	if (it == m_mRoutes.end())
+	{
+		return NotFound(stContext);
+	}
+	return it->second.fnHandler(stContext);
+}
+
+Coro::Task ServerManager::NextLayer(const Group& stGroup, size_t iIndex, Context& stContext) const
+{
+	if (iIndex < stGroup.vHandlers.size())
+	{
+		return stGroup.vHandlers[iIndex](stContext);
+	}
+	const std::string_view sPath = stContext.stRequest.sPath;
+	const auto iLength = stGroup.iPrefixLength;
+	const auto iNext = iLength == sPath.size() ? sPath.npos : std::min(sPath.find('/', iLength + 1), sPath.size());
+	return NextGroup(iNext, stContext);
 }
 
 ServerManager::SinkFactory ServerManager::FindSink(const Request& stRequest) const

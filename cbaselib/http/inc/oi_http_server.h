@@ -1,6 +1,7 @@
 #pragma once
 #include "oi_coro.h"
 #include "oi_http_message.h"
+#include "oi_http_middleware.h"
 #include "oi_poll.h"
 #include "oi_session_manager.h"
 #include <map>
@@ -12,11 +13,18 @@ namespace OI::Http
 class ServerManager : public Net::SessionManager
 {
   public:
-	using Handler = Coro::Task (*)(const Request&, Response&);
+	using Handler = std::function<Coro::Task(const Request&, Response&)>;
 	using SinkFactory = std::shared_ptr<BodySink> (*)(const Request&);
 	// 在监听前注册。请求和回复由框架保活到 handler 完成。
 	void Register(std::string sMethod, std::string sPath, Handler fnHandler);
+	void Register(std::string sMethod, std::string sPath, Middleware::Handler fnHandler,
+	    std::initializer_list<Middleware::Wrap> vMiddleware = {});
 	void RegisterStream(std::string sMethod, std::string sPath, SinkFactory fnFactory, Handler fnHandler);
+	void Use(Middleware::Wrap fnWrap);
+	void Use(std::initializer_list<Middleware::Wrap> vMiddleware);
+	void Use(std::string sPrefix, Middleware::Wrap fnWrap);
+	void Use(std::string sPrefix, std::initializer_list<Middleware::Wrap> vMiddleware);
+	Coro::Task Handle(const Request& stRequest, Response& stReply) const;
 	SinkFactory FindSink(const Request& stRequest) const;
 	Handler Find(const Request& stRequest) const;
 	// 半帧超时只留会话号和代次。定时器回来由管理器在自己的锁里核对，再关会话。
@@ -56,9 +64,18 @@ class ServerManager : public Net::SessionManager
   private:
 	struct Route
 	{
-		Handler fnHandler;
+		Middleware::Handler fnHandler;
 		SinkFactory fnFactory;
 	};
+	struct Group
+	{
+		size_t iPrefixLength;
+		std::vector<Middleware::Handler> vHandlers;
+	};
+	std::map<std::string, Group, std::less<>> m_mGroups;
+	Coro::Task NextGroup(size_t iLength, Context& stContext) const;
+	Coro::Task NextLayer(const Group& stGroup, size_t iIndex, Context& stContext) const;
+	void AddRoute(std::string sMethod, std::string sPath, Middleware::Handler fnHandler, SinkFactory fnFactory);
 	std::map<std::pair<std::string, std::string>, Route> m_mRoutes;
 	// 还没收齐的半帧。会话号到这一帧的代次。
 	std::map<sid_t, uint64_t> m_mIncomplete;

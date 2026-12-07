@@ -120,6 +120,61 @@ RPC 帧在 IO 线程按读取上限原地解码；嵌套结构和容器复用同
 
 ## Web
 
+### HTTP 中间件
+
+监听前可通过 `Use` 为所有已解析请求注册全局中间件，或按路径前缀注册分组中间件；同一范围可重复调用，也可一次传入列表。`Use` 与路由注册的先后顺序不限：
+
+```cpp
+OI::Coro::TaskResult<int32_t> Verify(OI::Http::Context& stContext);
+OI::Http::Middleware::Wrap AdminAudit();
+OI::Http::Middleware::Wrap AdminAccess();
+
+stServer.Use(OI::Http::Middleware::LogTrace());
+stServer.Use("/v1", OI::Http::Middleware::Authenticate(Verify));
+stServer.Use("/v1/admin", {AdminAudit(), AdminAccess()});
+```
+
+前缀按路径段匹配：`/v1/` 和 `/v1` 等价，能匹配 `/v1` 及其子路径，但不匹配 `/v10`。执行时全局、父分组、子分组、路由依次由外向内，同一组内按登记顺序进入，返回时逆序。已解析的请求即使找不到路由、最终为 404，也会经过匹配的中间件。
+
+在监听前注册普通路由时，可传入接收 `OI::Http::Context&` 的协程处理函数及中间件列表。列表第一项在最外层，按顺序进入、逆序返回。下面的鉴权函数由业务实现，成功时写入非空身份并返回 `OI_OK`；Redis 客户端须由应用自行配置并启动。
+
+```cpp
+OI::Coro::TaskResult<int32_t> Verify(OI::Http::Context& stContext);
+OI::Coro::Task HandleLogin(OI::Http::Context& stContext);
+
+stServer.Register("POST", "/login", HandleLogin,
+                  {OI::Http::Middleware::LogTrace(),
+                   OI::Http::Middleware::Authenticate(Verify),
+                   OI::Http::Middleware::LoginLock(
+                       [](const OI::Http::Context& stContext) {
+                           return "myservice:login:" + stContext.sIdentity;
+                       },
+                       30000)});
+```
+
+`Context` 是每个请求借用的上下文，在被等待的回调期间有效；`stRequest` 和 `stReply` 分别引用本次请求和回复，`sTraceId` 由追踪中间件生成。验证器成功时填写 `stContext.sIdentity`；拒绝或抛异常时恢复上一层已确认的身份。鉴权应排在依赖身份的锁之前。验证函数返回 `OI_ERR_NOT_FOUND`，或返回 `OI_OK` 却没有身份时，响应 401；其他非 `OI_OK` 返回 503。拒绝时不会执行后面的中间件和处理函数。
+
+登录锁既可如上通过选择器接收 `const Context&` 并按请求返回完整 Redis key，也可直接传固定字符串，例如 `Middleware::LoginLock("myservice:login:global", 30000)`。固定 key 让多个账号共享同一把锁；按身份生成 key 则让不同账号使用各自的锁。第二个参数是正整数续期间隔，单位毫秒，Redis 租期为该间隔的三倍。业务须为 key 加自己的命名空间，避免不同服务冲突；固定 key 为空时注册失败，选择器返回空 key 时响应 400。
+
+两种登录锁入口也都可接收 `OI::Redis::RedisLockOptions`：
+
+```cpp
+OI::Redis::RedisLockOptions stOptions{
+    .iRenewMilliseconds = 1000,
+    .iLeaseMilliseconds = 10000,
+    .iMaxHoldMilliseconds = 30000,
+};
+auto stLockMiddleware = OI::Http::Middleware::LoginLock("myservice:login:global", stOptions);
+```
+
+该配置以 1 秒为续期间隔、单次租期 10 秒，获取后最多持锁 30 秒；显式租期须大于续期间隔。截止时间以本次获取时的 Redis 服务器时间确定，获取和续期分别使用 `SET NX PXAT` 和 `PEXPIREAT` 限制到期时间。最长持锁期为 0 时不设总时长上限。等待获取时间与这三项独立。若处理协程让出 60 秒后恢复，锁可能已过期并被其他请求获得，不能继续假设独占；硬上限不能撤销已经执行的外部副作用。
+
+中间件使用 [Redis 租约锁](cbaselib.md#redis-租约锁)；已有锁返回 409、获取锁时 Redis 操作失败返回 503。锁持有期间后台自动续租；续租失败会停止续租并保留诊断。网络分区或进程停顿时，业务的关键写入仍须在数据侧校验或使用栅栏。释放失败或租期已过会输出诊断，保留原业务结果，不改为 503。
+
+`LogTrace` 设置 `X-Trace-Id` 并记录从进入该中间件到内部处理返回的耗时（微秒），不包含响应发送耗时；放在最外层时也包含内部鉴权和锁的等待。可传入 `void(const Context&)` 回调，从 `iElapsedMicroseconds` 读取耗时并自行记录；默认输出追踪号、状态和耗时。它捕获内部异常并生成 500；日志中不要输出凭据或完整请求。
+
+流式路由同样经过全局及匹配的分组中间件，但在完整接收正文后才进入处理函数和中间件；不能靠它在创建 sink 或接收正文之前鉴权，相关能力和验收条件见[待办](../todo.md#流式上传前异步鉴权)。
+
 `webserver` 和 `webclient` 是两个独立进程。服务端提供 HTTP，客户端支持 HTTP 和 HTTPS。JSON 用 JsonCpp。body 若是 `rpcdata`，用它自己的 `FromJson` / `ToJson`。
 
 `webserver` 使用框架 HTTP 服务端，监听 `WebServer.ip`（默认 127.0.0.1）和整数 `WebServer.port`（默认 18080）。五个路由分别是：`GET /health` 返回正文 `ok`；`GET /query` 回解码后的 query，缺少 `text` 返回 400；`POST /json` 给 JSON 对象加 `ok`，`POST /rpcjson` 用 `JsonAll` 的 `FromJson` / `ToJson` 走一遍全量字段并把 `gap` 加一，JSON 无效时返回 400；`POST /bin` 把 body 原样写回。请求由框架 poll 接收并启动处理协程，同一连接按请求顺序返回响应；请求头和 body 上限分别为 64 KiB 和 8 MiB，支持 Content-Length 和 chunked 请求体。可选 `[WebRpc]` 配置字符串 `port`、`ip`、`type` 和整数 `delay_ms` 后，`/query` 先等待直连 Hold RPC；可选 `[RedisClient]` 配置字符串 `port`、`ip`、`type` 及 `timeout_ms` 后，再等待 Redis PING。上游失败返回 502。它是示例 HTTP 服务，不提供 HTTPS 或生产环境的认证和访问控制。`c`、`gap` 这些是别名。`iPlain` 这些写了 `[json]` 但不改名。`iDefault`、`sDefault`、`vDefault`、`mDefault`、`stDefault` 连 `[json]` 都不写，结构标了 `json` 就默认参加，键名仍是字段名。`stDefault` 里的 `iNumber`、`sText` 同样不写标记。`iSkip` 和 `stDefault.iSkip` 标了 `[nojson]`，不进 JSON，读入时即使带了这个键也不改原值。客户端同时核对这几类。

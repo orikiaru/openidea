@@ -6,6 +6,8 @@ set(LIBRARY_M ${LIBNAME}_m_static)
 
 set(LIBSRC
 	src/oi_redis.cpp
+	src/oi_redis_lock.cpp
+	src/oi_redis_lock_manager.cpp
 	src/oi_redis_session.cpp
 )
 

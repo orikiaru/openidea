@@ -117,6 +117,9 @@ class RedisCase(Case):
                 assert redis_restarted and "redis upstream disconnect recovery bad=0" in text
                 assert "redis send budget rejected=16 recovered=16 pending=0 bad=0" in text
                 assert "redis millisecond expiry bad=0" in text
+                assert "redis lock ownership bad=0" in text
+                assert "redis shared guard timer ttl=-1 bad=0" in text
+                assert re.search(r"redis short hold limit ttl=\d+ expired=-2 stale=-7 bad=0", text)
                 assert "redis typed commands string rpcdata zset bad=0" in text
                 assert "redis typed collections string rpcdata bad=0" in text
                 assert "redis typed native ping lua scalar array rpcdata bad=0" in text

@@ -309,6 +309,12 @@ int32_t WebServer::Init()
 	Register("POST", "/json", JsonEcho);
 	Register("POST", "/rpcjson", RpcJson);
 	Register("POST", "/bin", Binary);
+	bool bMiddlewareRegression = false;
+	TryGetConfig("WebServer.middleware_regression", bMiddlewareRegression);
+	if (bMiddlewareRegression)
+	{
+		RegisterMiddlewareTest();
+	}
 	bool bFormRegression = false;
 	TryGetConfig("WebServer.form_regression", bFormRegression);
 	if (bFormRegression)

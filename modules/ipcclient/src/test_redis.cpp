@@ -1,5 +1,6 @@
 #include "test_redis.h"
 #include "oi_redis_cmd.h"
+#include "oi_redis_lock.h"
 #include "framework_protocol/oi_rpcdata_reginstance.h"
 #include "oi_log.h"
 #include "oi_poll.h"
@@ -1881,6 +1882,152 @@ static OI::Coro::TaskResult<int> CheckTypedNativeCommands()
 	co_return iBad;
 }
 
+// 用原令牌回填一个无 TTL 的探针，可直接观察旧 timer 是否又发了 PEXPIRE 或 DEL。
+static OI::Coro::TaskResult<int> CheckReleasedLockTimer()
+{
+	using namespace OI::Redis;
+	const std::string sKey = "oi:test:released-lock-timer";
+	auto pGuard = std::make_shared<RedisLock>(sKey, 500);
+	const auto iAcquire = co_await pGuard->TryAcquire(static_cast<uint32_t>(INT32_MAX) + 1U);
+	auto pCopy = pGuard;
+	pGuard.reset();
+	std::string sOwner;
+	const auto iRead = co_await RedisGet(sKey, sOwner);
+	RedisLock stContender(sKey, 500);
+	const auto iBusy = co_await stContender.TryAcquire();
+	if (iAcquire != OI_OK || iRead != OI_OK || sOwner.size() != 16 || pCopy->LeaseStatus() != OI_OK || iBusy != OI_ERR_EXIST)
+	{
+		LOG_TRACE("redis shared guard copy failed acquire=%d read=%d busy=%d", iAcquire, iRead, iBusy);
+		co_return 1;
+	}
+	pCopy.reset();
+	const auto stDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+	int64_t iExists = 1;
+	while (iExists != 0)
+	{
+		const auto iProbe = co_await RedisExists(sKey, iExists);
+		if (iProbe != OI_OK || std::chrono::steady_clock::now() >= stDeadline)
+		{
+			LOG_TRACE("redis shared guard delete missing probe=%d exists=%lld", iProbe, (long long)iExists);
+			co_return 1;
+		}
+		if (iExists != 0)
+		{
+			co_await OI::Coro::yield(10);
+		}
+	}
+	const auto iSet = co_await RedisSet(sKey, sOwner);
+	co_await OI::Coro::yield(1100);
+	int64_t iTtl = 0;
+	const auto iProbe = co_await RedisPTtl(sKey, iTtl);
+	int64_t iDeleted = 0;
+	const auto iCleanup = co_await RedisDel(sKey, iDeleted);
+	const bool bPassed = iSet == OI_OK && iProbe == OI_OK && iTtl == -1 && iCleanup == OI_OK && iDeleted == 1;
+	LOG_TRACE("redis shared guard timer ttl=%lld bad=%d", (long long)iTtl, bPassed ? 0 : 1);
+	co_return bPassed ? 0 : 1;
+}
+
+static OI::Coro::TaskResult<int> CheckShortHoldLimit()
+{
+	using namespace OI::Redis;
+	const std::string sKey = "oi:test:short-hold-limit";
+	RedisLock stInvalid(sKey, RedisLockOptions{.iRenewMilliseconds = 300, .iLeaseMilliseconds = 300});
+	const auto iInvalid = co_await stInvalid.TryAcquire();
+	// 首次租期就要裁剪。硬上限早于首次续期，即使 Guard 一直在栈上也必须交出锁。
+	RedisLock stOwner(sKey, RedisLockOptions{.iRenewMilliseconds = 1000, .iLeaseMilliseconds = 10000, .iMaxHoldMilliseconds = 400});
+	const auto iOwner = co_await stOwner.TryAcquire();
+	int64_t iTtl = 0;
+	const auto iRead = co_await RedisPTtl(sKey, iTtl);
+	RedisLock stNext(sKey, 1000);
+	const auto iBusy = co_await stNext.TryAcquire();
+	const auto iNext = co_await stNext.TryAcquire(2000);
+	const auto iExpired = stOwner.LeaseStatus();
+	const auto iStale = co_await stOwner.Release();
+	RedisLock stProbe(sKey, 1000);
+	const auto iStillHeld = co_await stProbe.TryAcquire();
+	const auto iReleased = co_await stNext.Release();
+	const bool bPassed = iInvalid == OI_ERR_INVALID_ARGUMENT && iOwner == OI_OK && iRead == OI_OK && iTtl > 0 && iTtl <= 400 &&
+	                     iBusy == OI_ERR_EXIST && iNext == OI_OK && iExpired == OI_ERR_TIMEOUT && iStale == OI_ERR_NOT_FOUND &&
+	                     iStillHeld == OI_ERR_EXIST && iReleased == OI_OK;
+	LOG_TRACE("redis short hold limit ttl=%lld expired=%d stale=%d bad=%d", (long long)iTtl, iExpired, iStale, bPassed ? 0 : 1);
+	co_return bPassed ? 0 : 1;
+}
+
+static OI::Coro::TaskResult<int> CheckRedisLock()
+{
+	using OI::Redis::RedisLock;
+	const std::string sKey = "oi:test:redis-lock";
+	RedisLock stInvalid(sKey, 0);
+	RedisLock stEmpty("", 10000);
+	RedisLock stNext(sKey, 10000);
+	const auto iInvalid = co_await stInvalid.TryAcquire();
+	const auto iEmpty = co_await stEmpty.TryAcquire();
+	bool bHeld = false;
+	bool bException = false;
+	try
+	{
+		RedisLock stFirst(sKey, 10000);
+		const auto iFirst = co_await stFirst.TryAcquire();
+		const auto iDuplicate = co_await stFirst.TryAcquire();
+		const auto iBusy = co_await stNext.TryAcquire();
+		const auto iTimeout = co_await stNext.TryAcquire(100);
+		int64_t iTtl = 0;
+		const auto iTtlCode = co_await OI::Redis::RedisPTtl(sKey, iTtl);
+		bHeld = iFirst == OI_OK && iDuplicate == OI_ERR_BUSY && iBusy == OI_ERR_EXIST &&
+		        iTimeout == OI_ERR_TIMEOUT && iTtlCode == OI_OK && iTtl > 20000 && iTtl <= 30000;
+		throw std::runtime_error("redis lock test unwind");
+	}
+	catch (const std::runtime_error& stError)
+	{
+		bException = std::string_view(stError.what()) == "redis lock test unwind";
+	}
+	const auto iNext = co_await stNext.TryAcquire(1500);
+	RedisLock stContender(sKey, 10000);
+	const auto iStillBusy = co_await stContender.TryAcquire();
+	auto stWaiting = stContender.TryAcquire(UINT32_MAX);
+	const auto iRelease = co_await stNext.Release();
+	const auto iWait = co_await stWaiting;
+	const auto iStale = co_await stNext.Release();
+	const auto iLast = co_await stContender.Release();
+	auto pShared = std::make_shared<RedisLock>(sKey, 10000);
+	const auto iShared = co_await pShared->TryAcquire();
+	auto fnDrop = [pShared = std::move(pShared)]() mutable -> int32_t
+	{
+		pShared.reset();
+		return OI_OK;
+	};
+	const auto iDropped = co_await OI::Coro::RunBlocking(std::move(fnDrop));
+	const auto iAfterDrop = co_await stNext.TryAcquire(1500);
+	auto pPending = std::make_unique<RedisLock>(sKey, 10000);
+	auto stPending = pPending->TryAcquire(1500);
+	pPending.reset();
+	const auto iCancelled = co_await stPending;
+	const auto iAfterCancel = co_await stNext.Release();
+	RedisLock stRevoked("oi:test:revoked", 300);
+	RedisLock stHealthy("oi:test:healthy", 300);
+	const auto iRevoked = co_await stRevoked.TryAcquire();
+	const auto iHealthy = co_await stHealthy.TryAcquire();
+	int64_t iDeleted = 0;
+	const auto iDelete = co_await OI::Redis::RedisDel("oi:test:revoked", iDeleted);
+	co_await OI::Coro::yield(2100);
+	RedisLock stPeer("oi:test:healthy", 300);
+	const auto iPeer = co_await stPeer.TryAcquire();
+	const auto iLostStatus = stRevoked.LeaseStatus();
+	const auto iHealthyStatus = stHealthy.LeaseStatus();
+	const auto iLostRelease = co_await stRevoked.Release();
+	const auto iHealthyRelease = co_await stHealthy.Release();
+	const bool bIndependent = iRevoked == OI_OK && iHealthy == OI_OK && iDelete == OI_OK && iDeleted == 1 &&
+	                          iPeer == OI_ERR_EXIST && iLostStatus == OI_ERR_NOT_FOUND && iHealthyStatus == OI_OK &&
+	                          iLostRelease == OI_ERR_NOT_FOUND && iHealthyRelease == OI_OK;
+	const bool bPassed = iInvalid == OI_ERR_INVALID_ARGUMENT && iEmpty == OI_ERR_INVALID_ARGUMENT && bHeld &&
+	                     bException && iNext == OI_OK && iStillBusy == OI_ERR_EXIST && iRelease == OI_OK &&
+	                     iWait == OI_OK && iStale == OI_ERR_NOT_FOUND && iLast == OI_OK &&
+	                     iShared == OI_OK && iDropped == OI_OK && iAfterDrop == OI_OK &&
+	                     iCancelled == OI_ERR_CANCELLED && iAfterCancel == OI_OK && bIndependent;
+	LOG_TRACE("redis lock ownership bad=%d", bPassed ? 0 : 1);
+	co_return bPassed ? 0 : 1;
+}
+
 static OI::Coro::TaskResult<int> CheckExpiry()
 {
 	int64_t iChanged = 0;
@@ -2098,6 +2245,9 @@ OI::Coro::Task TestRedis::Check()
 	m_iFailed += co_await CheckTypedNativeCommands();
 	m_iFailed += co_await CheckExpandedCommands();
 	m_iFailed += co_await CheckExpiry();
+	m_iFailed += co_await CheckRedisLock();
+	m_iFailed += co_await CheckShortHoldLimit();
+	m_iFailed += co_await CheckReleasedLockTimer();
 	m_iFailed += co_await CheckScriptIsolation();
 	m_iFailed += co_await CheckDeniedCommands();
 	bool bSendBudget = false;

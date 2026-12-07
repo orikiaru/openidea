@@ -52,6 +52,57 @@ logd 的 `[Log] max_pending_bytes` 默认 64MiB，所有日志级别共享，包
 
 `redis` 是连 `redisserver` 的客户端，类型在 `OI::Redis`，字节是 RESP，不进 proto。一条连接上的命令按发送顺序对回包。超时后这条命令仍留在队列里，等它自己的回包来认领，避免后面的应答串位。如果所有在途项均已超时，队列满额时关闭该会话；未满额时从最老队首的截止时间起再等待一个超时周期，仍无回包则关闭。关闭后清理配对项并重连，不自动重放命令。超时单位是毫秒，来自 `RedisClient.timeout_ms`，由 200 毫秒的周期定时器扫描。先到的那个算数。`RedisResult.iStatus` 区分 Ok、Timeout、Disconnected、InvalidArgument、SendFailed、ServerError、ProtocolError、Busy；`bTimeout` 仅在真正超时时为真。错误回执仍保留在共享 `pReply` 中，`if (result)` 只对 Ok 成立。
 
+### Redis 租约锁
+
+应用自行配置并启动 Redis 客户端，包含 `oi_redis_lock.h` 后可单次尝试获取锁：
+
+```cpp
+OI::Redis::RedisLock stLock("myservice:login:user-id", 10000);
+int32_t iRet = co_await stLock.TryAcquire();
+if (iRet != OI_OK)
+{
+    co_return iRet;
+}
+
+// 关键业务操作前检查最近已知的租约状态。
+int32_t iLeaseStatus = stLock.LeaseStatus();
+if (iLeaseStatus != OI_OK)
+{
+    // 停止受锁保护的操作，并仍然尝试释放。
+}
+
+// 需要确认删除结果时显式等待；析构时也会异步尝试释放。
+int32_t iRelease = co_await stLock.Release();
+if (iRelease != OI_OK)
+{
+    // 记录释放失败；是否影响业务结果由调用方决定。
+}
+```
+
+快捷构造参数是完整 key 和正整数续期间隔（毫秒），Redis 租期默认为该间隔的三倍，不限制总持锁时间；间隔不得超过 `INT32_MAX / 3`。key 由业务加命名空间。`TryAcquire()` 的等待时间为 `uint32_t` 毫秒，默认 0 表示只尝试一次，已被占用返回 `OI_ERR_EXIST`；完整 `uint32_t` 范围内的正值表示限时等待，只有确认被占用才重试，超时返回 `OI_ERR_TIMEOUT`。空 key 或无效间隔返回 `OI_ERR_INVALID_ARGUMENT`。获取返回码直接由 `co_await` 取得。
+
+也可通过配置对象分别指定续期间隔、单次租期和最长持锁毫秒：
+
+```cpp
+OI::Redis::RedisLockOptions stOptions{
+    .iRenewMilliseconds = 1000,
+    .iLeaseMilliseconds = 10000,
+    .iMaxHoldMilliseconds = 30000,
+};
+OI::Redis::RedisLock stLock("myservice:login:user-id", stOptions);
+int32_t iRet = co_await stLock.TryAcquire(60000);
+```
+
+这里等待获取最多 60 秒，成功后以 1 秒间隔续期、单次租期 10 秒，最长持锁 30 秒。显式租期必须大于续期间隔，且不超过 `INT32_MAX`；租期为 0 时使用续期间隔的三倍。最长持锁期为 0 时不设总时长上限；非零时使用本次获得锁时的 Redis 服务器时间确定绝对截止时间。等待获取的时长、单次租期和最长持锁期互相独立。持锁协程若 `co_await OI::Coro::yield(60000)`，醒来后必须自行检查 `LeaseStatus()`，不能假设锁仍有效；其他请求可能已在硬上限后获得锁。
+
+这是单 Redis 租约。无硬上限时使用 `SET NX PX` 获取，后台核对持有令牌后执行 `PEXPIRE`。设置硬上限时，获取脚本以 Redis 服务器时间计算截止并使用 `SET NX PXAT`；续租脚本核对令牌后使用 `PEXPIREAT`，到期时间不超过该截止。续租失败停止后续续租并保留错误。`LeaseStatus()` 返回本地最近已知状态，包括本地判断超时或续租失败，不是实时查询 Redis。释放通过随机持有令牌比较后删除，过期、已释放或已被其他持有者接管返回 `OI_ERR_NOT_FOUND`，不会删除其他持有者的锁。
+
+锁对象不可复制；单把锁可放在栈上，多处共享时使用 `std::shared_ptr<RedisLock>`。最后一个业务引用析构时立即撤销管理器登记并标记结束，下一 tick 统一提交异步比较删除，不等待结果。已挂时间轮的条目只保存租约 ID，到点查不到登记就不启动续租；在途续租回包也会检查取消标记。续租按租约调度，到点只提交一条，成功后才安排下一次，管理器不扫描全表。停服或清理无法提交时不能保证删除执行，租约依靠 TTL 过期清理。需要等待删除回执时，显式 `co_await Release()`。单线程模式下创建协程遵守 poll 线程限制；对象可在其他线程析构。
+
+网络分区、进程停顿或故障切换时，状态查询不能证明操作执行瞬间仍持锁；关键写入仍需数据侧校验或栅栏。网络超时或断连时命令可能已经执行，客户端不自动重放，调用方须结合业务幂等和租约到期处理不确定结果。
+
+`Release()` 只比较并删除本次持有令牌，不会删除其他持有者的锁；持锁授权到期或失效也无法撤销已经执行的外部副作用。
+
 标准命令包含 `oi_redis_cmd.h`；只用原生客户端则包含 `oi_redis.h`，两个入口不循环包含。常用命令不再返回 hiredis 回执：`int32_t iRet = co_await RedisGet("key", stOutput)`，`co_await RedisSet("key", stValue)`。输出为 `std::string` 时直接接收二进制字符串，为 rpcdata 时按模板类型反序列化。写入 rpcdata 使用其现有二进制序列化，不增加额外包头；读写双方须约定同一数据类型，不能靠字节自动推断协议类型。key 和 hash field 均为 `std::string`，支持内嵌 NUL。返回非 0 状态码时不覆盖原输出，数组/字典整份解码成功才提交。内存分配失败或自定义 rpcdata 抛出的其他 C++ 异常仍可传播；自定义输出类型的最终移动赋值应保证不抛异常，不承诺对任意抛异常赋值做事务回滚。
 
 错误码统一为 `int32_t`：0 成功；连接、超时、容量不足沿用 `OI_ERR_CONNECT / TIMEOUT / BUSY`；不存在的标量返回 `OI_ERR_NOT_FOUND`，空字符串和空集合仍然成功；错误 key 类型为 `OI_ERR_REDIS_WRONGTYPE`；其他服务端错误为 `OI_ERR_REDIS`；回执形状错误为 `OI_ERR_PROTOCOL`；rpcdata 内容损坏为 `OI_ERR_DECODE`，序列化失败为 `OI_ERR_ENCODE`。Redis 返回的计数、排名或分数通过输出参数取得，不把它们当错误码。读取 TTL 的 -1/-2 是成功返回的数据，含义沿用 Redis。

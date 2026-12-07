@@ -182,8 +182,9 @@ def redis_command(port, *args):
         stream.sendall(wire)
         with stream.makefile("rb") as reply:
             from registry_fault_proxy import read_resp
-            raw, _ = read_resp(reply)
+            raw, value = read_resp(reply)
             assert not raw.startswith(b"-"), raw
+            return value
 
 
 def check_reload_race(registry_port, redis_port, proxy):
