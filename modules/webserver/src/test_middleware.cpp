@@ -265,6 +265,7 @@ void WebServer::RegisterMiddlewareTest()
 	Register("GET", "/v1/admin/profile", GroupIdentity);
 	Register("POST", "/test-http-status", StatusFixture);
 	RegisterWebSocket("/v1/admin/socket", WebSocketEcho, {Scope("socket")});
+	RegisterWebSocket("/v1/admin/socket-queue", TestWebSocketQueue, {Scope("socket")});
 	Register("POST", "/v1/admin/account", GroupIdentity, {Middleware::Authenticate(VerifyAccount)});
 	Use("/v1/admin", {Scope("admin"), Middleware::Authenticate(Verify)});
 	bool bCustomTrace = false;

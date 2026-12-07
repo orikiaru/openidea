@@ -9,8 +9,10 @@ C++20 网络进程框架。业务写协议和协程，收发、回包配对、�
 | 请求回包 | `RouteManager::Call`，处理函数 `co_return` 错误码 |
 | 单向消息 | `RouteManager::Notify`；有状态连接才 `Notify(sid)` |
 | UDP | `OpenPeer`，业务仍走会话和 RPC |
-| Redis | `co_await RedisGet` / `RedisSet`，一个 key 一次 |
-| HTTP | `co_await Client::Get` / `Post`，客户端可走 HTTPS |
+| Redis | `co_await RedisGet` / `RedisSet`，一个 key 一次；`RedisLock` 支持续期和可选最长持锁时间，见 [Redis 租约锁](docs/cbaselib.md#redis-租约锁) |
+| HTTP | `co_await Client::Get` / `Post`，客户端可走 HTTPS；服务端注册路由，用 `Status` 设置状态码，见 [Web](docs/module.md#web) |
+| HTTP 中间件 | 普通路由与 WebSocket 握手可按需启用鉴权、登录锁和追踪，见 [HTTP 中间件](docs/module.md#http-中间件) |
+| WebSocket 服务端 | `RegisterWebSocket` 注册协程，用 `Receive`、`SendText` / `SendBinary` 收发，见 [WebSocket 服务端](docs/module.md#websocket-服务端) |
 | 数据库 | 连接池、参数绑定、事务 |
 | 定时 | 周期任务 `OnSecondUpdate`，空等 `co_await yield` |
 | 服务名 | `RouteManager::Call` 按名选一台；每台一条用 `ProtoMultiClientManager` |

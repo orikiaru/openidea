@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 2.6)
 
-add_executable(webserver src/main.cpp src/web_server.cpp src/test_middleware.cpp)
+add_executable(webserver src/main.cpp src/web_server.cpp src/test_middleware.cpp src/test_websocket_queue.cpp)
 include(oi_module_components.cmake)
 target_include_directories(webserver PRIVATE inc ../webtest/inc)
 if(OI_IPC_SINGLE_THREAD)

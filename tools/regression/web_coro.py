@@ -15,6 +15,7 @@ from regression_platform import SUFFIX, WINDOWS, launch, WslRedis
 from test_process_owner import record_process, write_owner
 from . import ports
 from .web_socket import check_websocket
+from .test_websocket_queue import check_websocket_queues
 from .config import replace, shift_ports
 from .probes import EnvironmentBlocked
 from .procs import REPO, cleanup_owned, copy_runtime_libraries, regression_directory
@@ -324,7 +325,10 @@ def run_web_coro(args):
                     if web.poll() is not None or time.monotonic() > deadline:
                         raise RuntimeError(webpath.read_text(encoding="utf-8", errors="replace"))
                     time.sleep(0.05)
-            check_websocket(web_port, lambda marker: wait_marker(web, webpath, marker))
+            def wait_web_marker(marker):
+                wait_marker(web, webpath, marker)
+            check_websocket(web_port, wait_web_marker)
+            check_websocket_queues(web_port, wait_web_marker)
             with socket.create_connection(("127.0.0.1", web_port), timeout=5) as slow:
                 slow.sendall(request("slow"))
                 wait_marker(web, webpath, "web rpc begin")

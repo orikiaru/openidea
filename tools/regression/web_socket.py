@@ -46,9 +46,9 @@ def frame(reader):
 
 
 @contextmanager
-def connect(port, *, authenticated=True, version="13", early=b"", status=101):
+def connect(port, *, path="/v1/admin/socket", authenticated=True, version="13", early=b"", status=101):
     key = base64.b64encode(os.urandom(16))
-    handshake = (b"GET /v1/admin/socket HTTP/1.1\r\nHost: localhost\r\n"
+    handshake = (b"GET " + path.encode("ascii") + b" HTTP/1.1\r\nHost: localhost\r\n"
                  b"Upgrade: WebSocket\r\nConnection: keep-alive, Upgrade\r\n"
                  b"Sec-WebSocket-Key: " + key + b"\r\nSec-WebSocket-Version: " + version.encode() + b"\r\n")
     if authenticated:

@@ -120,13 +120,17 @@ RPC 帧在 IO 线程按读取上限原地解码；嵌套结构和容器复用同
 
 ## Web
 
+HTTP 线上状态可用 `OI::Http::Status` 枚举，例如 `stReply.iStatus = OI::Http::Status::HTTP_OK;`；它与框架调用返回码 `iCode` 分开。`Response::ReasonPhrase(iStatus)` 返回已知状态的原因短语。
+
 ### WebSocket 服务端
 
 监听前用 `ServerManager::RegisterWebSocket(path, handler, middleware)` 注册路由，处理函数是接收 `OI::Http::WebSocketSession&` 的协程。握手和升级沿用同一个会话及 sid；框架保证该引用在处理协程返回前有效，应用不得在此之后保存或使用它。握手经过原有全局、分组及路由中间件，鉴权身份可通过 `GetIdentity()` 获取；中间件拒绝时不升级连接。
 
-`co_await Receive(stMessage)` 接收完整文本或二进制消息，`WebSocketMessage::bBinary` 区分类型，`sData` 保存内容；同时只允许一个接收等待，输出对象须活到等待结束。`SendText` 和 `SendBinary` 同步返回状态码：`OI_OK` 表示框架接纳整条消息，`OI_ERR_BUSY` 表示额度不足且未消费，`OI_ERR_CONNECT` 表示连接已结束。文本须为有效 UTF-8，单条消息上限为 1 MiB；接收和发送队列各限 128 条、4 MiB。`Close()` 发起正常关闭，处理协程返回也会正常关闭；收到对端正常 Close 前已完整接收的消息仍可读取，读完后返回连接错误。异常断连会唤醒等待的接收并返回连接错误，随后发送同样失败。
+框架使用 Wslay 处理 WebSocket 帧。`co_await Receive(stMessage)` 接收完整文本或二进制消息，`WebSocketMessage::bBinary` 区分类型，`sData` 保存内容；同时只允许一个接收等待，输出对象须活到等待结束。
 
-HTTP 线上状态可用 `OI::Http::Status` 枚举，例如 `stReply.iStatus = OI::Http::Status::HTTP_OK;`；它与框架调用返回码 `iCode` 分开。`Response::ReasonPhrase(iStatus)` 返回已知状态的原因短语。
+`SendText` 和 `SendBinary` 同步返回状态码：`OI_OK` 表示框架接纳整条消息，`OI_ERR_BUSY` 表示待发送队列额度不足且未消费该消息，`OI_ERR_CONNECT` 表示连接已结束。单条发送超过 1 MiB 或文本不是有效 UTF-8 时返回 `OI_ERR_INVALID_ARGUMENT`。待发送和未消费的接收队列各限 128 条、4 MiB；接收消息超过 1 MiB 或接收队列超限时以 Close 1009 结束。
+
+`Close()` 发起正常关闭，处理协程返回也会正常关闭；收到对端正常 Close 前已完整接收的消息仍可读取，读完后返回连接错误。异常断连会唤醒等待的接收并返回连接错误，随后发送同样失败。
 
 ### HTTP 中间件
 

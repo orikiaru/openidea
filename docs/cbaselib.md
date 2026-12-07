@@ -20,6 +20,8 @@
 | Redis | [Redis](cbaselib/redis.md) | [`RedisGet`](../cbaselib/redis/inc/oi_redis_string.h#L11) |
 | 数据库 | [数据库](database.md) | 连接池、参数绑定与事务 |
 | HTTP 客户端 | [HTTP](cbaselib/http.md) | [`Client::Get`](../cbaselib/http/inc/oi_http.h#L80) |
+| HTTP 服务端 | [HTTP 中间件](module.md#http-中间件) | `ServerManager::Register` |
+| WebSocket 服务端 | [WebSocket 服务端](module.md#websocket-服务端) | `ServerManager::RegisterWebSocket` |
 | 时间 | [时间](cbaselib/time.md) | [`AddTimer`](../cbaselib/timer/inc/oi_timer_manager.h#L95) |
 | 服务名 | [服务注册](cbaselib/registry.md) | [`Lookup`](../cbaselib/proto/inc/oi_registry_client.h#L31) |
 | 锁 | [锁](cbaselib/lock.md) | [`Mutex`](../cbaselib/base/inc/oi_lock.h#L120) |
@@ -171,7 +173,7 @@ if (iRangeRet != OI_OK)
 
 `port` 是套接字的平台差异。`port/win` 给 MSVC 补头文件。
 
-`3rd` 放进来一起编的第三方代码：`cpptoml`、`libuv`、`hiredis`、`jsoncpp`。`webserver` 使用基础库 HTTP 服务端监听端口。JSON 只用 JsonCpp。Windows 的事件循环用 libuv 自己的实现。
+`3rd` 放进来一起编的第三方代码：`cpptoml`、`libuv`、`hiredis`、`jsoncpp`、`wslay`。`webserver` 使用基础库 HTTP 服务端监听端口，WebSocket 使用 Wslay 处理帧；JSON 只用 JsonCpp。Windows 的事件循环用 libuv 自己的实现。
 
 `include` 是给业务包含的汇总头：`oi_header.h`、`oi_base.h`、`oi_net.h`。
 
