@@ -1,5 +1,6 @@
 """Exercise configuration argument handling against the built executables."""
 import argparse
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -12,10 +13,28 @@ if not __debug__:
 NAMES = ("ipcserver", "ipcclient", "logd", "redisserver", "registry", "webserver", "webclient")
 
 
+def capture(binary, cwd, arguments):
+    return subprocess.run([str(binary), *map(str, arguments)], cwd=cwd,
+                          capture_output=True, text=True, errors="replace", timeout=15)
+
+
 def run(binary, cwd, arguments):
-    result = subprocess.run([str(binary), *map(str, arguments)], cwd=cwd,
-                            capture_output=True, text=True, errors="replace", timeout=15)
+    result = capture(binary, cwd, arguments)
     return result.returncode, result.stdout + result.stderr
+
+
+def check_failed_probe_write(binary, cwd, probe):
+    # /dev/full fails on flush. On Windows a pipe with no reader rejects writes.
+    if os.name == "nt":
+        reader, writer = os.pipe()
+        os.close(reader)
+        sink = os.fdopen(writer, "wb")
+    else:
+        sink = open("/dev/full", "wb")
+    with sink:
+        result = subprocess.run([str(binary), probe], cwd=cwd, stdout=sink,
+                                stderr=subprocess.PIPE, timeout=15)
+    assert (result.returncode & 255) == 255, (binary.name, probe, result.returncode, result.stderr)
 
 
 def main():
@@ -56,23 +75,36 @@ def main():
         for name, probes in (("ipcclient", ("--thread-mode", "--test-hooks", "--timer-before-init")),
                              ("logd", ("--test-hooks",))):
             for probe in probes:
-                baseline = run(binaries[name], work, [probe])
-                code, output = baseline
+                result = capture(binaries[name], work, [probe])
+                baseline = result.returncode, result.stdout, result.stderr
+                code, output, errors = baseline
+                if probe != "--timer-before-init":
+                    assert not errors, (name, probe, baseline)
                 if probe == "--thread-mode":
-                    assert code == 0 and output.strip() in ("thread_mode=st", "thread_mode=mt"), baseline
+                    assert code == 0 and output.splitlines() in (["thread_mode=st"], ["thread_mode=mt"]), baseline
                 elif probe == "--timer-before-init":
                     assert code == 0 and "called=0 bad=0" in output, baseline
                 else:
                     key = "blocking_wake_trace" if name == "ipcclient" else "log_fault"
-                    assert (code, output.strip()) in ((40, key + "=0"), (41, key + "=1")), baseline
-                assert "framework init failed: parse config" not in baseline[1], (name, probe, baseline)
+                    assert (code, output.splitlines()) in ((40, [key + "=0"]), (41, [key + "=1"])), baseline
+                assert "framework init failed: parse config" not in errors, (name, probe, baseline)
                 for arguments in ([probe, "--config", explicit], ["--config", explicit, probe]):
-                    actual = run(binaries[name], work, arguments)
+                    result = capture(binaries[name], work, arguments)
+                    actual = result.returncode, result.stdout, result.stderr
                     assert actual == baseline, (name, arguments, baseline, actual)
+                if probe in ("--thread-mode", "--test-hooks"):
+                    check_failed_probe_write(binaries[name], work, probe)
         # A valid explicit file must initialize the framework even without its default file.
         (config / "ipcclient.toml").unlink()
         valid = root / "valid config.toml"
         repository = Path(__file__).resolve().parents[1]
+        redis_template = (repository / "deploy/config/redisserver.toml").read_text(encoding="utf-8-sig")
+        for port in ("6379typo", "0", "65536"):
+            invalid = redis_template.replace('port = "6379"', f'port = "{port}"')
+            assert invalid != redis_template
+            valid.write_text(invalid, encoding="utf-8")
+            code, output = run(binaries["redisserver"], work, ["--config", valid])
+            assert (code & 255) == 250 and "invalid Redis.port" in output, (port, code, output)
         valid.write_bytes((repository / "deploy/config/ipcclient.toml").read_bytes())
         for arguments in (("--poll-udp-close", "--config", valid),
                           ("--config", valid, "--poll-udp-close")):

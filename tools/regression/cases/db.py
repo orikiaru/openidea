@@ -3,23 +3,15 @@ import json
 import math
 import os
 import re
-import subprocess
 
 from ..config import set_test_flags
 from ..probes import EnvironmentBlocked
-from regression_platform import SUFFIX
 from ..procs import test_hook_enabled
 from . import Case
 
 
 def trace_enabled(work):
-    test_hook_enabled(work, "ipcclient", "blocking_wake_trace")
-    result = subprocess.run([str(work / ("ipcclient" + SUFFIX)), "--test-hooks"], cwd=work,
-                            capture_output=True, text=True, timeout=10)
-    values = re.findall(r"(?m)^blocking_wake_trace=([01])\s*$", result.stdout)
-    if result.returncode not in (40, 41) or len(values) != 1:
-        raise RuntimeError("cannot determine blocking wake trace capability")
-    return values[0] == "1"
+    return test_hook_enabled(work, "ipcclient", "blocking_wake_trace")
 
 
 NATIVE = ("native_coordinator_to_worker", "native_worker_to_coordinator", "native_roundtrip")

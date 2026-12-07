@@ -2,6 +2,7 @@
 #include "oi_timer_manager.h"
 #include "oi_duration.h"
 #include <chrono>
+#include <limits>
 #include <format>
 #include <sstream>
 #include <date.h>
@@ -33,11 +34,29 @@ int64_t CivilDays(int iYear, unsigned iMonth, unsigned iDay)
 	return (int64_t)iEra * 146097 + (int64_t)iDoe - 719468;
 }
 
+bool ShiftChecked(time_t iTimestamp, int64_t iOffsetSeconds, time_t& iShifted)
+{
+	static_assert(std::numeric_limits<time_t>::is_signed && sizeof(time_t) <= sizeof(int64_t));
+	constexpr time_t iLatest = (std::numeric_limits<time_t>::max)();
+	constexpr time_t iEarliest = (std::numeric_limits<time_t>::min)();
+	if (iOffsetSeconds > 0 && iTimestamp > iLatest - iOffsetSeconds)
+	{
+		iShifted = iLatest;
+		return false;
+	}
+	if (iOffsetSeconds < 0 && iTimestamp < iEarliest - iOffsetSeconds)
+	{
+		iShifted = iEarliest;
+		return false;
+	}
+	iShifted = static_cast<time_t>(iTimestamp + iOffsetSeconds);
+	return true;
+}
+
 bool ToLocal(time_t iTimestamp, int64_t iOffsetSecondsLocal, tm* pOutput)
 {
-	int64_t iShifted = (int64_t)iTimestamp + iOffsetSecondsLocal;
-	time_t iClock = (time_t)iShifted;
-	return localtime_r(&iClock, pOutput) != NULL;
+	time_t iClock;
+	return ShiftChecked(iTimestamp, iOffsetSecondsLocal, iClock) && localtime_r(&iClock, pOutput) != NULL;
 }
 
 int64_t DayOf(const tm& stLocal)
@@ -239,7 +258,9 @@ timeval GetCurTickTime()
 
 time_t Shift(time_t iTimestamp, int64_t iOffsetSecondsLocal)
 {
-	return (time_t)((int64_t)iTimestamp + iOffsetSecondsLocal);
+	time_t iShifted;
+	ShiftChecked(iTimestamp, iOffsetSecondsLocal, iShifted);
+	return iShifted;
 }
 
 TimeMark Capture(int64_t iOffsetSecondsLocal)

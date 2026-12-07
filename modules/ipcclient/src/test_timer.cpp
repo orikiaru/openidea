@@ -739,6 +739,16 @@ void TestTimer::WatchUpdate(bool bWatch)
 OI::Coro::TaskResult<int> TestTimer::Run()
 {
 	using namespace OI::Timer;
+	constexpr time_t iLatest = (std::numeric_limits<time_t>::max)();
+	constexpr time_t iEarliest = (std::numeric_limits<time_t>::min)();
+	if (Shift(iLatest, 1) != iLatest || Shift(iEarliest, -1) != iEarliest ||
+	    Shift(iLatest - 1, 1) != iLatest || Shift(iEarliest + 1, -1) != iEarliest ||
+	    Shift(1, INT64_MAX) != iLatest || Shift(-1, INT64_MIN) != iEarliest ||
+	    Shift(10, -20) != -10 || SameDay(iLatest, iLatest, 1) || DayPeriod(iEarliest, -1) != 0)
+	{
+		LOG_ERROR("time offset boundary check failed");
+		co_return 1;
+	}
 	struct Example
 	{
 		DateTime stDate;

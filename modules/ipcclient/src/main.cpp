@@ -191,21 +191,28 @@ int main(int iArgumentCount, char* vArguments[])
 	if (iArgumentCount == 2 && std::strcmp(vArguments[1], "--thread-mode") == 0)
 	{
 #ifdef _SINGLE_THREAD_
-		std::printf("thread_mode=st\n");
+		const char* pMode = "thread_mode=st";
 #else
-		std::printf("thread_mode=mt\n");
+		const char* pMode = "thread_mode=mt";
 #endif
+		if (std::puts(pMode) == EOF || std::fflush(stdout) == EOF)
+		{
+			return OI_ERR_FAIL;
+		}
 		return 0;
 	}
 	if (iArgumentCount == 2 && std::strcmp(vArguments[1], "--test-hooks") == 0)
 	{
 #ifdef OI_ENABLE_BLOCKING_WAKE_TRACE
-		std::printf("blocking_wake_trace=1\n");
-		return 41;
+		constexpr int iEnabled = 1;
 #else
-		std::printf("blocking_wake_trace=0\n");
-		return 40;
+		constexpr int iEnabled = 0;
 #endif
+		if (std::printf("blocking_wake_trace=%d\n", iEnabled) < 0 || std::fflush(stdout) == EOF)
+		{
+			return OI_ERR_FAIL;
+		}
+		return 40 + iEnabled;
 	}
 	if (iArgumentCount == 2 && std::strcmp(vArguments[1], "--timer-before-init") == 0)
 	{

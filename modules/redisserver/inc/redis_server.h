@@ -43,7 +43,7 @@ class RedisServer : public ::OI::Net::SessionManager
 	DECLARE_SINGLETON(RedisServer)
 	RedisServer();
 	std::string m_sRedisIp;
-	std::string m_sRedisPort;
+	int32_t m_iRedisPort = 0;
 	int32_t m_iConnections;
 	int32_t m_iNext;
 	std::vector<RedisLink> m_vLinks;

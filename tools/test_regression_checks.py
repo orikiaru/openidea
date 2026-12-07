@@ -119,11 +119,13 @@ class RegressionChecksTest(unittest.TestCase):
         from regression_platform import SUFFIX
         work = Path("fixture")
         for code, expected in ((41, True), (40, False)):
-            with patch("regression.procs.subprocess.run", return_value=SimpleNamespace(returncode=code, stdout="", stderr="")) as run:
+            output = f"blocking_wake_trace={int(expected)}\n"
+            with patch("regression.procs.subprocess.run", return_value=SimpleNamespace(returncode=code, stdout=output, stderr="")) as run:
                 self.assertEqual(test_hook_enabled(work, "ipcclient", "blocking_wake_trace"), expected)
                 self.assertEqual(run.call_args.args[0], [str(work / ("ipcclient" + SUFFIX)), "--test-hooks"])
-        for code in (0, 1, 42, -1):
-            with patch("regression.procs.subprocess.run", return_value=SimpleNamespace(returncode=code, stdout="", stderr="")):
+        for code, output in ((0, ""), (1, ""), (42, ""), (-1, ""), (40, "blocking_wake_trace=1"),
+                             (41, ""), (41, "log_fault=1"), (41, "blocking_wake_trace=1\nblocking_wake_trace=1")):
+            with patch("regression.procs.subprocess.run", return_value=SimpleNamespace(returncode=code, stdout=output, stderr="")):
                 with self.assertRaises(RuntimeError):
                     test_hook_enabled(work, "ipcclient", "blocking_wake_trace")
         with patch("regression.procs.subprocess.run", side_effect=subprocess.TimeoutExpired("binary", 10)):
@@ -360,14 +362,13 @@ class WakeMetricsChecks(unittest.TestCase):
     def test_trace_capability_uses_actual_trace_bit(self):
         from regression.cases.db import trace_enabled
         work = Path("fixture")
-        with patch("regression.cases.db.test_hook_enabled", return_value=True), \
-                patch("regression.cases.db.subprocess.run", return_value=SimpleNamespace(returncode=41, stdout="blocking_wake_trace=0\n")):
-            self.assertFalse(trace_enabled(work))
-        with patch("regression.cases.db.test_hook_enabled", return_value=True), \
-                patch("regression.cases.db.subprocess.run", return_value=SimpleNamespace(returncode=41, stdout="blocking_wake_trace=1\n")):
-            self.assertTrue(trace_enabled(work))
-        with patch("regression.cases.db.test_hook_enabled", return_value=True), \
-                patch("regression.cases.db.subprocess.run", return_value=SimpleNamespace(returncode=41, stdout="")):
+        for code, expected in ((40, False), (41, True)):
+            probe = SimpleNamespace(returncode=code, stdout=f"blocking_wake_trace={int(expected)}\n", stderr="")
+            with patch("regression.procs.subprocess.run", return_value=probe) as run:
+                self.assertEqual(trace_enabled(work), expected)
+                run.assert_called_once()
+        probe = SimpleNamespace(returncode=41, stdout="blocking_wake_trace=0\n", stderr="")
+        with patch("regression.procs.subprocess.run", return_value=probe):
             with self.assertRaises(RuntimeError):
                 trace_enabled(work)
 

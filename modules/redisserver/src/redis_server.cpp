@@ -306,11 +306,18 @@ int32_t RedisServer::Init()
 	{
 		return iCode;
 	}
-	if (!TryGetConfig("Redis.ip", m_sRedisIp) || !TryGetConfig("Redis.port", m_sRedisPort))
+	std::string sPort;
+	if (!TryGetConfig("Redis.ip", m_sRedisIp) || !TryGetConfig("Redis.port", sPort))
 	{
 		LOG_ERROR("RedisServer missing Redis.ip or Redis.port");
 		return OI_ERR_FAIL;
 	}
+	if (!::OI::Net::NetAddr::ValidServicePort(sPort))
+	{
+		std::fprintf(stderr, "invalid Redis.port: expected a decimal port in 1..65535\n");
+		return OI_ERR_INVALID_ARGUMENT;
+	}
+	m_iRedisPort = std::atoi(sPort.c_str());
 	int64_t iMaxBytes = static_cast<int64_t>(m_iMaxPendingBytes);
 	int64_t iMaxCommands = static_cast<int64_t>(m_iMaxPendingCommands);
 	TryGetConfig("Redis.max_pending_bytes", iMaxBytes);
@@ -432,7 +439,7 @@ void RedisServer::Open(RedisLink* pLink)
 	{
 		return;
 	}
-	redisAsyncContext* pAsyncContextLocal = redisAsyncConnect(m_sRedisIp.c_str(), std::atoi(m_sRedisPort.c_str()));
+	redisAsyncContext* pAsyncContextLocal = redisAsyncConnect(m_sRedisIp.c_str(), m_iRedisPort);
 	if (!pAsyncContextLocal)
 	{
 		ArmReconnect(pLink);

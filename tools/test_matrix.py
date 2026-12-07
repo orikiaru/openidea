@@ -331,8 +331,11 @@ def main():
             if mode == "mt":
                 failed |= bool(run("mt-threadpool-config", [sys.executable, ROOT / "tools/test_threadpool_config.py",
                                                             "--bin-dir", binary]))
+            mysql_target = args.mysqld and args.case in ("mysql", "mysql-wake")
             if args.mysqld:
+                mysql_case = args.case if mysql_target else "mysql"
                 failed |= bool(run(mode + "-mysql", [sys.executable, ROOT / "tools/run_mysql_regression.py",
+                                                     "--case", mysql_case,
                                                      "--mysqld", args.mysqld, "--bin-dir", binary,
                                                      "--artifacts", output / mode / "mysql",
                                                      "--port-offset", args.port_offset]))
@@ -341,7 +344,8 @@ def main():
                     "--port-offset", args.port_offset, "--expect-thread", mode]
             if args.redis_wsl:
                 test += ["--redis-wsl", "--wsl-user", args.wsl_user]
-            failed |= bool(run(mode + "-tests", test))
+            if not mysql_target:
+                failed |= bool(run(mode + "-tests", test))
             if args.clock_faults and not WINDOWS:
                 library = output / "clock-fault.so"
                 if run(mode + "-clock-build", ["gcc-13", "-shared", "-fPIC", ROOT / "tools/clock_fault.c", "-o", library]):

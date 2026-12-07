@@ -25,7 +25,8 @@ def test_hook_enabled(work, executable, hook):
                                 text=True, timeout=10)
     except (OSError, subprocess.SubprocessError) as error:
         raise RuntimeError(f"cannot query test hooks from {path}: {error}") from error
-    if result.returncode not in (40, 41):
+    expected = {40: hook + "=0", 41: hook + "=1"}
+    if result.returncode not in expected or result.stdout.splitlines() != [expected[result.returncode]]:
         raise RuntimeError(f"invalid test hook response from {path} for {hook}: "
                            f"exit={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}")
     return result.returncode == 41

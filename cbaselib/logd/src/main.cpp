@@ -22,12 +22,15 @@ int main(int iArgumentCount, char* vArguments[])
 	if (iArgumentCount == 2 && std::strcmp(vArguments[1], "--test-hooks") == 0)
 	{
 #ifdef OI_ENABLE_TEST_HOOKS
-		std::printf("log_fault=1\n");
-		return 41;
+		constexpr int iEnabled = 1;
 #else
-		std::printf("log_fault=0\n");
-		return 40;
+		constexpr int iEnabled = 0;
 #endif
+		if (std::printf("log_fault=%d\n", iEnabled) < 0 || std::fflush(stdout) == EOF)
+		{
+			return OI_ERR_FAIL;
+		}
+		return 40 + iEnabled;
 	}
 	iCode = ::OI::Base::StartFramework(pConfigPath);
 	if (iCode != OI_OK)
