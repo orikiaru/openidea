@@ -2,6 +2,7 @@
 #include "oi_coro.h"
 #include "oi_http_message.h"
 #include "oi_http_middleware.h"
+#include "oi_websocket_session.h"
 #include "oi_poll.h"
 #include "oi_session_manager.h"
 #include <map>
@@ -20,11 +21,14 @@ class ServerManager : public Net::SessionManager
 	void Register(std::string sMethod, std::string sPath, Middleware::Handler fnHandler,
 	    std::initializer_list<Middleware::Wrap> vMiddleware = {});
 	void RegisterStream(std::string sMethod, std::string sPath, SinkFactory fnFactory, Handler fnHandler);
+	void RegisterWebSocket(std::string sPath, WebSocketSession::Handler fnHandler, std::initializer_list<Middleware::Wrap> vMiddleware = {});
+	const WebSocketSession::Handler* FindWebSocket(const Request& stRequest) const;
 	void Use(Middleware::Wrap fnWrap);
 	void Use(std::initializer_list<Middleware::Wrap> vMiddleware);
 	void Use(std::string sPrefix, Middleware::Wrap fnWrap);
 	void Use(std::string sPrefix, std::initializer_list<Middleware::Wrap> vMiddleware);
 	Coro::Task Handle(const Request& stRequest, Response& stReply) const;
+	Coro::Task HandleContext(Context& stContext) const;
 	SinkFactory FindSink(const Request& stRequest) const;
 	Handler Find(const Request& stRequest) const;
 	// 半帧超时只留会话号和代次。定时器回来由管理器在自己的锁里核对，再关会话。
@@ -62,10 +66,12 @@ class ServerManager : public Net::SessionManager
 	}
 
   private:
+	static Coro::Task AcceptWebSocket(Context& stContext);
 	struct Route
 	{
 		Middleware::Handler fnHandler;
 		SinkFactory fnFactory;
+		WebSocketSession::Handler fnWebSocket;
 	};
 	struct Group
 	{

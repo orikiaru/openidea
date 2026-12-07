@@ -44,13 +44,13 @@ OI::Coro::Task JsonEcho(const Request& stRequest, Response& stReply)
 	Json::Value stBody;
 	if (stRequest.GetJson(stBody) != OI_OK || !stBody.isObject())
 	{
-		stReply.iStatus = 400;
+		stReply.iStatus = OI::Http::Status::HTTP_BAD_REQUEST;
 		co_return;
 	}
 	stBody["ok"] = true;
 	if (stReply.SetJson(stBody) != OI_OK)
 	{
-		stReply.iStatus = 500;
+		stReply.iStatus = OI::Http::Status::HTTP_INTERNAL_SERVER_ERROR;
 	}
 }
 
@@ -59,13 +59,13 @@ OI::Coro::Task RpcJson(const Request& stRequest, Response& stReply)
 	OI::RpcData::JsonAll stData;
 	if (stRequest.GetJson(stData) != OI_OK || stData.iGap == INT32_MAX)
 	{
-		stReply.iStatus = 400;
+		stReply.iStatus = OI::Http::Status::HTTP_BAD_REQUEST;
 		co_return;
 	}
 	++stData.iGap;
 	if (stReply.SetJson(stData) != OI_OK)
 	{
-		stReply.iStatus = 500;
+		stReply.iStatus = OI::Http::Status::HTTP_INTERNAL_SERVER_ERROR;
 	}
 }
 
@@ -74,7 +74,7 @@ OI::Coro::Task FormEcho(const Request& stRequest, Response& stReply)
 	OI::Http::QueryParams stForm;
 	if (stRequest.GetForm(stForm) != OI_OK || stReply.SetForm(stForm) != OI_OK)
 	{
-		stReply.iStatus = 400;
+		stReply.iStatus = OI::Http::Status::HTTP_BAD_REQUEST;
 	}
 	co_return;
 }
@@ -157,7 +157,7 @@ OI::Coro::Task StreamEcho(const Request& stRequest, Response& stReply)
 	const auto pSink = std::static_pointer_cast<WebTestSink>(stRequest.pBodySink);
 	if (!pSink || !pSink->Valid() || pSink->Size() != 9 * 1024 * 1024)
 	{
-		stReply.iStatus = 400;
+		stReply.iStatus = OI::Http::Status::HTTP_BAD_REQUEST;
 		co_return;
 	}
 	stReply.sContentType = "application/octet-stream";
@@ -169,7 +169,7 @@ OI::Coro::Task MultipartEcho(const Request& stRequest, Response& stReply)
 	std::vector<OI::Http::FormPart> vParts;
 	if (stRequest.GetMultipart(vParts) != OI_OK || stReply.SetMultipart(vParts) != OI_OK)
 	{
-		stReply.iStatus = 400;
+		stReply.iStatus = OI::Http::Status::HTTP_BAD_REQUEST;
 	}
 	co_return;
 }
@@ -187,7 +187,7 @@ OI::Coro::Task WebServer::Binary(const Request& stRequest, Response& stReply)
 		std::vector<std::pair<std::string, std::string>> vPairs;
 		if (stRequest.GetCookies(vPairs) != OI_OK)
 		{
-			stReply.iStatus = 400;
+			stReply.iStatus = OI::Http::Status::HTTP_BAD_REQUEST;
 			co_return;
 		}
 		for (const auto& [sName, sValue] : vPairs)
@@ -205,7 +205,7 @@ OI::Coro::Task WebServer::Binary(const Request& stRequest, Response& stReply)
 			if (stReply.AddCookie(stCookie) != OI_OK)
 			{
 				stReply.vHeaders.clear();
-				stReply.iStatus = 500;
+				stReply.iStatus = OI::Http::Status::HTTP_INTERNAL_SERVER_ERROR;
 				co_return;
 			}
 		}
@@ -220,7 +220,7 @@ OI::Coro::Task WebServer::Query(const Request& stRequest, Response& stReply)
 	const auto vText = stRequest.mQuery.GetAll("text");
 	if (vText.empty())
 	{
-		stReply.iStatus = 400;
+		stReply.iStatus = OI::Http::Status::HTTP_BAD_REQUEST;
 		co_return;
 	}
 	auto& stServer = GetInstance();
@@ -239,13 +239,13 @@ OI::Coro::Task WebServer::Query(const Request& stRequest, Response& stReply)
 		if (iCode != OI_OK)
 		{
 			std::fprintf(stderr, "web upstream RPC call failed code=%d\n", iCode);
-			stReply.iStatus = 502;
+			stReply.iStatus = OI::Http::Status::HTTP_BAD_GATEWAY;
 			co_return;
 		}
 		if (stResult.iMark != stCall.iMark)
 		{
 			std::fprintf(stderr, "web upstream RPC reply mismatch expected=%d received=%d\n", stCall.iMark, stResult.iMark);
-			stReply.iStatus = 502;
+			stReply.iStatus = OI::Http::Status::HTTP_BAD_GATEWAY;
 			co_return;
 		}
 	}
@@ -257,7 +257,7 @@ OI::Coro::Task WebServer::Query(const Request& stRequest, Response& stReply)
 		    !stResult.pReply->str || std::strcmp(stResult.pReply->str, "PONG") != 0)
 		{
 			std::fprintf(stderr, "web upstream Redis PING failed code=%d\n", stResult.GetRet());
-			stReply.iStatus = 502;
+			stReply.iStatus = OI::Http::Status::HTTP_BAD_GATEWAY;
 			co_return;
 		}
 	}
@@ -276,7 +276,7 @@ OI::Coro::Task WebServer::Query(const Request& stRequest, Response& stReply)
 	}
 	if (stReply.SetJson(stBody) != OI_OK)
 	{
-		stReply.iStatus = 500;
+		stReply.iStatus = OI::Http::Status::HTTP_INTERNAL_SERVER_ERROR;
 		co_return;
 	}
 	if (stServer.m_bRpc && stServer.m_iDelayMilliseconds > 0)

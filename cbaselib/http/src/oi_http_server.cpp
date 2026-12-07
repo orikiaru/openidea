@@ -138,14 +138,14 @@ struct RequestFrame
 		if (iSpace == View::npos || iSpace == iLast || !Token(sLine.substr(0, iSpace)) ||
 		    !ParseTarget(sLine.substr(iSpace + 1, iLast - iSpace - 1), stRequest))
 		{
-			return 400;
+			return Status::HTTP_BAD_REQUEST;
 		}
 		stRequest.sMethod = sLine.substr(0, iSpace);
 		const auto sVersion = sLine.substr(iLast + 1);
 		bHttp10 = sVersion == "HTTP/1.0";
 		if (sVersion != "HTTP/1.1" && sVersion != "HTTP/1.0")
 		{
-			return 400;
+			return Status::HTTP_BAD_REQUEST;
 		}
 		HeaderFields::ConnectionTokens stConnection;
 		bool bLength = false, bHost = false;
@@ -157,7 +157,7 @@ struct RequestFrame
 			const auto iColon = sHeader.find(':');
 			if (iColon == View::npos || !Token(sHeader.substr(0, iColon)))
 			{
-				return 400;
+				return Status::HTTP_BAD_REQUEST;
 			}
 			const auto sName = sHeader.substr(0, iColon);
 			auto sValue = Trim(sHeader.substr(iColon + 1));
@@ -166,7 +166,7 @@ struct RequestFrame
 				return (iChar < 32 && iChar != 9) || iChar == 127;
 			}))
 			{
-				return 400;
+				return Status::HTTP_BAD_REQUEST;
 			}
 			stRequest.vHeaders.emplace_back(sName, sValue);
 			if (EqualName(sName, "content-type"))
@@ -177,7 +177,7 @@ struct RequestFrame
 			{
 				if (bLength || !Number(sValue, iRemaining, 10))
 				{
-					return 400;
+					return Status::HTTP_BAD_REQUEST;
 				}
 				bLength = true;
 			}
@@ -185,7 +185,7 @@ struct RequestFrame
 			{
 				if (bChunked || !EqualName(sValue, "chunked"))
 				{
-					return 400;
+					return Status::HTTP_BAD_REQUEST;
 				}
 				bChunked = true;
 			}
@@ -193,7 +193,7 @@ struct RequestFrame
 			{
 				if (bHost || sValue.empty())
 				{
-					return 400;
+					return Status::HTTP_BAD_REQUEST;
 				}
 				bHost = true;
 			}
@@ -201,7 +201,7 @@ struct RequestFrame
 			{
 				if (!EqualName(sValue, "100-continue"))
 				{
-					return 417;
+					return Status::HTTP_EXPECTATION_FAILED;
 				}
 				bExpectContinue = !bHttp10;
 			}
@@ -214,7 +214,7 @@ struct RequestFrame
 		bClose = stConnection.ShouldClose(bHttp10);
 		if ((bChunked && bLength) || (!bHost && sVersion == "HTTP/1.1"))
 		{
-			return 400;
+			return Status::HTTP_BAD_REQUEST;
 		}
 		return 0;
 	}
@@ -233,15 +233,19 @@ struct RequestFrame
 			if (iEnd == View::npos)
 			{
 				iScan = stBytes.Size() > 3 ? stBytes.Size() - 3 : 0;
-				return stBytes.Size() > kHeaderLimit ? 431 : 0;
+				return stBytes.Size() > kHeaderLimit ? Status::HTTP_REQUEST_HEADER_FIELDS_TOO_LARGE : 0;
 			}
-			const int iCode = iEnd > kHeaderLimit ? 431 : ParseHeaders(fnView().substr(0, iEnd + 2));
+			const int iCode = iEnd > kHeaderLimit ? Status::HTTP_REQUEST_HEADER_FIELDS_TOO_LARGE : ParseHeaders(fnView().substr(0, iEnd + 2));
 			if (iCode != 0)
 			{
 				return iCode;
 			}
 			stBytes.Erase(0, iEnd + 4);
 			bHeaders = true;
+			if (stServer.FindWebSocket(stRequest) && (bHttp10 || bClose || bChunked || iRemaining || bExpectContinue))
+			{
+				return Status::HTTP_BAD_REQUEST;
+			}
 			if (auto fnFactory = stServer.FindSink(stRequest))
 			{
 				try
@@ -250,17 +254,17 @@ struct RequestFrame
 				}
 				catch (...)
 				{
-					return 500;
+					return Status::HTTP_INTERNAL_SERVER_ERROR;
 				}
 				if (!stRequest.pBodySink)
 				{
-					return 400;
+					return Status::HTTP_BAD_REQUEST;
 				}
 				stStream.Begin(bChunked, true, iRemaining);
 			}
 			else if (iRemaining > kBodyLimit)
 			{
-				return 413;
+				return Status::HTTP_CONTENT_TOO_LARGE;
 			}
 		}
 		if (stRequest.pBodySink)
@@ -273,9 +277,9 @@ struct RequestFrame
 			}
 			if (iRet != OI_OK)
 			{
-				return 400;
+				return Status::HTTP_BAD_REQUEST;
 			}
-			return stStream.Done() ? 200 : 0;
+			return stStream.Done() ? Status::HTTP_OK : 0;
 		}
 		if (!bChunked)
 		{
@@ -283,7 +287,7 @@ struct RequestFrame
 			stRequest.sBody.append(stBytes.Begin(), iTake);
 			stBytes.Erase(0, iTake);
 			iRemaining -= iTake;
-			return iRemaining ? 0 : 200;
+			return iRemaining ? 0 : Status::HTTP_OK;
 		}
 		while (!bTrailer)
 		{
@@ -295,7 +299,7 @@ struct RequestFrame
 				}
 				if (fnView().substr(0, 2) != "\r\n")
 				{
-					return 400;
+					return Status::HTTP_BAD_REQUEST;
 				}
 				stBytes.Erase(0, 2);
 				bChunkTerminator = false;
@@ -306,7 +310,7 @@ struct RequestFrame
 				const auto iEnd = sRest.find("\r\n");
 				if (Detail::ChunkLineTooLong(sRest, iEnd))
 				{
-					return 400;
+					return Status::HTTP_BAD_REQUEST;
 				}
 				if (iEnd == View::npos)
 				{
@@ -315,11 +319,11 @@ struct RequestFrame
 				const auto sLine = fnView().substr(0, iEnd);
 				if (!Number(sLine.substr(0, sLine.find(';')), iRemaining, 16))
 				{
-					return 400;
+					return Status::HTTP_BAD_REQUEST;
 				}
 				if (iRemaining > kBodyLimit - stRequest.sBody.size())
 				{
-					return 413;
+					return Status::HTTP_CONTENT_TOO_LARGE;
 				}
 				stBytes.Erase(0, iEnd + 2);
 				if (iRemaining == 0)
@@ -341,57 +345,29 @@ struct RequestFrame
 		if (fnView().substr(0, 2) == "\r\n")
 		{
 			stBytes.Erase(0, 2);
-			return 200;
+			return Status::HTTP_OK;
 		}
 		const auto iEnd = fnView().find("\r\n\r\n");
 		if (iEnd == View::npos || iEnd > kHeaderLimit)
 		{
-			return stBytes.Size() > kHeaderLimit ? 431 : 0;
+			return stBytes.Size() > kHeaderLimit ? Status::HTTP_REQUEST_HEADER_FIELDS_TOO_LARGE : 0;
 		}
 		stBytes.Erase(0, iEnd + 4);
-		return 200;
+		return Status::HTTP_OK;
 	}
 };
 
-const char* Reason(int iStatus)
+std::string StatusLine(int32_t iStatus, bool bHttp10 = false)
 {
-	switch (iStatus)
-	{
-	case 200:
-		return "OK";
-	case 400:
-		return "Bad Request";
-	case 401:
-		return "Unauthorized";
-	case 404:
-		return "Not Found";
-	case 409:
-		return "Conflict";
-	case 413:
-		return "Content Too Large";
-	case 417:
-		return "Expectation Failed";
-	case 431:
-		return "Request Header Fields Too Large";
-	case 500:
-		return "Internal Server Error";
-	case 502:
-		return "Bad Gateway";
-	case 503:
-		return "Service Unavailable";
-	default:
-		return "";
-	}
+	return std::string(bHttp10 ? "HTTP/1.0 " : "HTTP/1.1 ") + std::to_string(iStatus) + " " + Response::ReasonPhrase(iStatus) + "\r\n";
 }
 
-class ServerSession final : public Net::NetSession
+class ServerSession final : public WebSocketSession
 {
 	ServerManager& m_stServer;
 	RequestFrame m_stFrame;
 	bool m_bBusy = false;
 	bool m_bCloseAfter = false;
-	bool m_bClosePosted = false;
-	Net::Poll::QueuedCall m_stCloseCall;
 	uint64_t m_iFrameGeneration = 0;
 	bool m_bPartial = false;
 	Detail::StreamPump m_stPump;
@@ -462,6 +438,8 @@ class ServerSession final : public Net::NetSession
 		ServerManager* pServer;
 		sid_t iSessionId;
 		Response stReply;
+		const WebSocketSession::Handler* pWebHandler = nullptr;
+		std::string sIdentity;
 		bool bClose;
 		bool bHttp10;
 		bool bHead;
@@ -479,7 +457,12 @@ class ServerSession final : public Net::NetSession
 	{
 		try
 		{
-			co_await pDone->pServer->Handle(stRequest, pDone->stReply);
+			Context stContext(stRequest, pDone->stReply);
+			co_await pDone->pServer->HandleContext(stContext);
+			if (pDone->pWebHandler && pDone->stReply.iStatus == Status::HTTP_SWITCHING_PROTOCOLS)
+			{
+				pDone->sIdentity = std::move(stContext.sIdentity);
+			}
 		}
 		catch (...)
 		{
@@ -489,7 +472,7 @@ class ServerSession final : public Net::NetSession
 				pDone->stReply.pBodySource->Cancel();
 			}
 			pDone->stReply = {};
-			pDone->stReply.iStatus = 500;
+			pDone->stReply.iStatus = Status::HTTP_INTERNAL_SERVER_ERROR;
 		}
 		auto* pPending = pDone.release();
 		Net::Poll::GetInstance().PostOnLoop(pPending->stCall);
@@ -501,13 +484,13 @@ class ServerSession final : public Net::NetSession
 		{
 			return;
 		}
-		const bool bValid = stReply.iStatus >= 200 && stReply.iStatus <= 599 &&
+		const bool bValid = stReply.iStatus >= Status::HTTP_OK && stReply.iStatus <= 599 &&
 		                    HeaderFields::ValidForSend(stReply) && (!stReply.pBodySource || stReply.sBody.empty());
 		// FIN 后仍按序处理已经收全的流水请求，只在最后一响排空后关连接。
 		bClose = bClose || (bReadEnded && stInputBuffer.Size() == 0);
-		const int iStatusLocal = bValid ? stReply.iStatus : 500;
-		std::string sWire = std::string(bHttp10 ? "HTTP/1.0 " : "HTTP/1.1 ") + std::to_string(iStatusLocal) + " " + Reason(iStatusLocal) + "\r\n";
-		const bool bBody = iStatusLocal != 204 && iStatusLocal != 304;
+		const int iStatusLocal = bValid ? stReply.iStatus : Status::HTTP_INTERNAL_SERVER_ERROR;
+		std::string sWire = StatusLine(iStatusLocal, bHttp10);
+		const bool bBody = iStatusLocal != Status::HTTP_NO_CONTENT && iStatusLocal != Status::HTTP_NOT_MODIFIED;
 		if (bBody)
 		{
 			if (bValid && stReply.pBodySource)
@@ -570,9 +553,47 @@ class ServerSession final : public Net::NetSession
 		}
 	}
 
+	void Upgrade(Completion& stDone)
+	{
+		if (IsClosed() || bReadEnded || Thread::ThreadPool::GetInstance().StopRequested())
+		{
+			PostClose();
+			return;
+		}
+		auto& stReply = stDone.stReply;
+		if (stReply.pBodySource || !stReply.sBody.empty() || !HeaderFields::ValidForSend(stReply) ||
+		    !stReply.GetHeader("Sec-WebSocket-Accept") || stReply.GetHeader("Sec-WebSocket-Extensions") ||
+		    stReply.GetHeader("Sec-WebSocket-Protocol") || !InitWebSocket(std::move(stDone.sIdentity)))
+		{
+			if (stReply.pBodySource)
+			{
+				stReply.pBodySource->Cancel();
+			}
+			stReply = {};
+			stReply.iStatus = Status::HTTP_INTERNAL_SERVER_ERROR;
+			Reply(stReply, true, false, false);
+			return;
+		}
+		std::string sWire = StatusLine(Status::HTTP_SWITCHING_PROTOCOLS) + "Upgrade: websocket\r\nConnection: Upgrade\r\n";
+		for (const auto& [sName, sValue] : stReply.vHeaders)
+		{
+			sWire += sName + ": " + sValue + "\r\n";
+		}
+		sWire += "\r\n";
+		if (SendResult(Base::Bytes(sWire.data(), sWire.size())) != OI_OK)
+		{
+			PostClose();
+			return;
+		}
+		m_bBusy = false;
+		m_iIdleSince = uv_now(Net::Poll::GetInstance().Loop());
+		StartWebSocket(*stDone.pWebHandler);
+		PumpWebSocket();
+	}
+
 	bool HasStopOutput() override
 	{
-		return m_pSource || PendingSendBytes() != 0;
+		return m_pSource || WebSocketSession::HasStopOutput();
 	}
 
 	void OnDataIn() override
@@ -587,12 +608,17 @@ class ServerSession final : public Net::NetSession
 			return;
 		}
 		m_iIdleSince = uv_now(Net::Poll::GetInstance().Loop());
+		if (IsWebSocket())
+		{
+			PumpWebSocket();
+			return;
+		}
 		const bool bHadSink = bool(m_stFrame.stRequest.pBodySink);
 		const int iCode = m_stFrame.Read(stInputBuffer, m_stServer);
 		if ((iCode == 0 || iCode == OI_ERR_BUSY) && m_stFrame.bHeaders && std::exchange(m_stFrame.bExpectContinue, false) && !bReadEnded)
 		{
-			static constexpr char vContinue[] = "HTTP/1.1 100 Continue\r\n\r\n";
-			if (SendResult(Base::Bytes(vContinue, sizeof(vContinue) - 1)) != OI_OK)
+			static const std::string sContinue = StatusLine(Status::HTTP_CONTINUE) + "\r\n";
+			if (SendResult(Base::Bytes(sContinue.data(), sContinue.size())) != OI_OK)
 			{
 				m_stServer.CloseSession(GetSessionID());
 				return;
@@ -654,7 +680,7 @@ class ServerSession final : public Net::NetSession
 		}
 		m_bPartial = false;
 		m_stServer.ClearIncomplete(GetSessionID());
-		if (iCode != 200)
+		if (iCode != Status::HTTP_OK)
 		{
 			Response stReply;
 			stReply.iStatus = iCode;
@@ -663,11 +689,12 @@ class ServerSession final : public Net::NetSession
 		}
 		m_bBusy = true;
 		auto pDone = std::make_unique<Completion>();
-		pDone->stReply.iStatus = 200;
+		pDone->stReply.iStatus = Status::HTTP_OK;
 		pDone->stReply.iCode = OI_OK;
 		pDone->stReply.sContentType = "text/plain";
 		pDone->pServer = &m_stServer;
 		pDone->iSessionId = GetSessionID();
+		pDone->pWebHandler = m_stServer.FindWebSocket(m_stFrame.stRequest);
 		pDone->bClose = m_stFrame.bClose;
 		pDone->bHttp10 = m_stFrame.bHttp10;
 		pDone->bHead = m_stFrame.stRequest.sMethod == "HEAD";
@@ -676,7 +703,13 @@ class ServerSession final : public Net::NetSession
 			std::unique_ptr<Completion> pFinished(static_cast<Completion*>(pArg));
 			auto fnReply = [&pFinished](Net::Session& stSession)
 			{
-				static_cast<ServerSession&>(stSession).Reply(pFinished->stReply, pFinished->bClose, pFinished->bHttp10, pFinished->bHead);
+				auto& stHttp = static_cast<ServerSession&>(stSession);
+				if (pFinished->pWebHandler && pFinished->stReply.iStatus == Status::HTTP_SWITCHING_PROTOCOLS)
+				{
+					stHttp.Upgrade(*pFinished);
+					return;
+				}
+				stHttp.Reply(pFinished->stReply, pFinished->bClose || pFinished->pWebHandler, pFinished->bHttp10, pFinished->bHead);
 			};
 			pFinished->pServer->UseSession(pFinished->iSessionId, fnReply);
 		};
@@ -691,6 +724,17 @@ class ServerSession final : public Net::NetSession
 
 	void PassiveClose(int iError) override
 	{
+		if (IsWebSocket())
+		{
+			if (!iError && ClosingWebSocket() && WebSocketSession::HasStopOutput())
+			{
+				ForbidRead();
+				m_bCloseAfter = true;
+				return;
+			}
+			NetSession::PassiveClose(iError);
+			return;
+		}
 		if (iError == 0 && bReadEnded && !IsClosed())
 		{
 			ForbidRead();
@@ -709,7 +753,7 @@ class ServerSession final : public Net::NetSession
 
 	void OnDataOut() override
 	{
-		if (m_bCloseAfter && !m_bClosePosted && iQueuedBytes == 0)
+		if (m_bCloseAfter && iQueuedBytes == 0)
 		{
 			// OnDataOut 持会话锁，到下一轮再通过管理器摘表并关闭。
 			PostClose();
@@ -718,7 +762,11 @@ class ServerSession final : public Net::NetSession
 
 	void OnBytesSend(size_t iBytes) override
 	{
-		NetSession::OnBytesSend(iBytes);
+		WebSocketSession::OnBytesSend(iBytes);
+		if (iBytes && IsWebSocket())
+		{
+			m_iIdleSince = uv_now(Net::Poll::GetInstance().Loop());
+		}
 		if (iBytes && m_pSource)
 		{
 			m_iProgress = uv_now(Net::Poll::GetInstance().Loop());
@@ -737,12 +785,12 @@ class ServerSession final : public Net::NetSession
 		{
 			m_stFrame.stRequest.pBodySink->Cancel();
 		}
-		NetSession::OnClose();
+		WebSocketSession::OnClose();
 	}
 
   public:
 	explicit ServerSession(ServerManager* pManager)
-	    : NetSession(pManager), m_stServer(*pManager)
+	    : WebSocketSession(pManager), m_stServer(*pManager)
 	{
 	}
 	bool StartIdleTimer()
@@ -755,8 +803,11 @@ class ServerSession final : public Net::NetSession
 			const auto iNow = uv_now(Net::Poll::GetInstance().Loop());
 			if (pSession->PendingSendBytes() != 0)
 			{
-				pSession->m_iIdleSince = iNow;
-				return;
+				if (!pSession->IsWebSocket())
+				{
+					pSession->m_iIdleSince = iNow;
+					return;
+				}
 			}
 			if (!pSession->m_bBusy && !pSession->m_bPartial && !pSession->m_bReadPaused &&
 			    iNow - pSession->m_iIdleSince >= pSession->m_stServer.IdleTimeoutMilliseconds())
@@ -765,26 +816,7 @@ class ServerSession final : public Net::NetSession
 			}
 		}, iIntervalMilliseconds);
 	}
-	void PostClose()
-	{
-		m_bClosePosted = true;
-		AddRef();
-		m_stCloseCall.fnCall = [](void* pArg)
-		{
-			auto* pSession = static_cast<ServerSession*>(pArg);
-			struct ReleaseGuard
-			{
-				ServerSession* pSession;
-				~ReleaseGuard()
-				{
-					pSession->Release();
-				}
-			} stGuard{pSession};
-			pSession->m_stServer.CloseSession(pSession->GetSessionID());
-		};
-		m_stCloseCall.pArgument = this;
-		Net::Poll::GetInstance().PostOnLoop(m_stCloseCall);
-	}
+	using WebSocketSession::PostClose;
 };
 }
 
@@ -812,7 +844,7 @@ Middleware::Handler AdaptHandler(ServerManager::Handler fnHandler)
 
 Coro::Task NotFound(Context& stContext)
 {
-	stContext.stReply.iStatus = 404;
+	stContext.stReply.iStatus = Status::HTTP_NOT_FOUND;
 	co_return;
 }
 
@@ -833,7 +865,7 @@ Middleware::Handler WrapHandler(const Middleware::Wrap& fnWrap, Middleware::Hand
 
 void ServerManager::AddRoute(std::string sMethod, std::string sPath, Middleware::Handler fnHandler, SinkFactory fnFactory)
 {
-	if (!m_mRoutes.emplace(std::make_pair(std::move(sMethod), std::move(sPath)), Route{std::move(fnHandler), fnFactory}).second)
+	if (!m_mRoutes.emplace(std::make_pair(std::move(sMethod), std::move(sPath)), Route{std::move(fnHandler), fnFactory, {}}).second)
 	{
 		throw std::logic_error("duplicate HTTP route");
 	}
@@ -874,6 +906,26 @@ void ServerManager::RegisterStream(std::string sMethod, std::string sPath, SinkF
 		throw std::invalid_argument("empty HTTP streaming sink factory");
 	}
 	AddRoute(std::move(sMethod), std::move(sPath), AdaptHandler(std::move(fnHandler)), fnFactory);
+}
+
+void ServerManager::RegisterWebSocket(std::string sPath, WebSocketSession::Handler fnHandler, std::initializer_list<Middleware::Wrap> vMiddleware)
+{
+	if (!fnHandler)
+	{
+		throw std::invalid_argument("empty WebSocket handler");
+	}
+	Register("GET", sPath, AcceptWebSocket, vMiddleware);
+	m_mRoutes.at({"GET", sPath}).fnWebSocket = std::move(fnHandler);
+}
+
+const WebSocketSession::Handler* ServerManager::FindWebSocket(const Request& stRequest) const
+{
+	auto it = m_mRoutes.find({stRequest.sMethod, stRequest.sPath});
+	if (it == m_mRoutes.end() || !it->second.fnWebSocket)
+	{
+		return nullptr;
+	}
+	return &it->second.fnWebSocket;
 }
 
 void ServerManager::Use(Middleware::Wrap fnWrap)
@@ -922,6 +974,11 @@ void ServerManager::Use(std::string sPrefix, std::initializer_list<Middleware::W
 Coro::Task ServerManager::Handle(const Request& stRequest, Response& stReply) const
 {
 	Context stContext(stRequest, stReply);
+	co_await HandleContext(stContext);
+}
+
+Coro::Task ServerManager::HandleContext(Context& stContext) const
+{
 	co_await NextGroup(0, stContext);
 }
 

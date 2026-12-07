@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from regression_platform import SUFFIX, WINDOWS, launch, WslRedis
 from test_process_owner import record_process, write_owner
 from . import ports
+from .web_socket import check_websocket
 from .config import replace, shift_ports
 from .probes import EnvironmentBlocked
 from .procs import REPO, cleanup_owned, copy_runtime_libraries, regression_directory
@@ -261,6 +262,7 @@ def run_web_coro(args):
             if name == "webserver":
                 config = replace(config, "port", str(web_port))
                 config += "\nform_regression = true\nmiddleware_regression = true\n"
+                config += "max_send_queue_bytes = 4096\n"
                 config += ('\n[WebRpc]\nip = "127.0.0.1"\nport = "%d"\ntype = "tcp"\ndelay_ms = 1200\n'
                            '\n[RedisClient]\nip = "127.0.0.1"\nport = "%d"\ntype = "tcp"\ntimeout_ms = 5000\n' % (ports.IPC_PORT, ports.REDIS_SERVER_PORT))
             (cfg / (name + ".toml")).write_text(config, encoding="utf-8")
@@ -322,6 +324,7 @@ def run_web_coro(args):
                     if web.poll() is not None or time.monotonic() > deadline:
                         raise RuntimeError(webpath.read_text(encoding="utf-8", errors="replace"))
                     time.sleep(0.05)
+            check_websocket(web_port, lambda marker: wait_marker(web, webpath, marker))
             with socket.create_connection(("127.0.0.1", web_port), timeout=5) as slow:
                 slow.sendall(request("slow"))
                 wait_marker(web, webpath, "web rpc begin")

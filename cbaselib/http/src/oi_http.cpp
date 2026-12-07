@@ -553,7 +553,7 @@ bool HttpSession::ParseHeaders(size_t iHeaderEnd)
 		return false;
 	}
 	uint64_t iCodeLocal = 0;
-	if (!ParseU64(m_sIncoming, 9, 12, iCodeLocal) || iCodeLocal < 100 || iCodeLocal > 599 || iCodeLocal == 101)
+	if (!ParseU64(m_sIncoming, 9, 12, iCodeLocal) || iCodeLocal < Status::HTTP_CONTINUE || iCodeLocal > 599 || iCodeLocal == Status::HTTP_SWITCHING_PROTOCOLS)
 	{
 		return false;
 	}
@@ -597,7 +597,7 @@ bool HttpSession::ParseHeaders(size_t iHeaderEnd)
 			if (EqName(m_sIncoming, iPosition, iNameEnd, "content-length") && iPosition + std::strlen("content-length") == iNameEnd)
 			{
 				uint64_t iLength = 0;
-				if (!ParseU64(m_sIncoming, iValue, iValueEnd, iLength) || (!m_pSink && m_iStatus != 304 && m_iStatus >= 200 && iLength > kMaxBody) || m_bHasLength)
+				if (!ParseU64(m_sIncoming, iValue, iValueEnd, iLength) || (!m_pSink && m_iStatus != Status::HTTP_NOT_MODIFIED && m_iStatus >= Status::HTTP_OK && iLength > kMaxBody) || m_bHasLength)
 				{
 					return false;
 				}
@@ -721,7 +721,7 @@ bool HttpSession::Consume()
 			Fail("status");
 			return true;
 		}
-		if (m_iStatus < 200)
+		if (m_iStatus < Status::HTTP_OK)
 		{
 			if (++m_iInterimResponses > 16)
 			{
@@ -734,14 +734,14 @@ bool HttpSession::Consume()
 		m_bHeadersReady = true;
 		m_iHeaderBytes = iHeaderEnd + 4;
 		m_iChunkPosition = m_iHeaderBytes;
-		if (m_pSink && m_iStatus != 204 && m_iStatus != 304)
+		if (m_pSink && m_iStatus != Status::HTTP_NO_CONTENT && m_iStatus != Status::HTTP_NOT_MODIFIED)
 		{
 			m_stStreamBody.Begin(m_bChunked, m_bHasLength, m_iContentLength);
 			m_sIncoming.erase(0, m_iHeaderBytes);
 			m_iHeaderBytes = 0;
 		}
 	}
-	if (m_iStatus == 204 || m_iStatus == 304)
+	if (m_iStatus == Status::HTTP_NO_CONTENT || m_iStatus == Status::HTTP_NOT_MODIFIED)
 	{
 		Succeed(m_iHeaderBytes);
 		return true;

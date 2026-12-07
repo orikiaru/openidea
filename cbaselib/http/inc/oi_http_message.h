@@ -1,5 +1,6 @@
 #pragma once
 #include "oi_errno.h"
+#include "framework_protocol/rpc_enums.h"
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
@@ -18,6 +19,7 @@ class Value;
 
 namespace OI::Http
 {
+using Status = RpcData::HttpStatus;
 using Headers = std::vector<std::pair<std::string, std::string>>;
 
 struct FormPart
@@ -132,6 +134,7 @@ struct Request : Message
 
 struct Response : Message
 {
+	static const char* ReasonPhrase(int32_t iStatus) noexcept;
 	int32_t iStatus = 0;
 	int32_t iCode = OI_ERR_CONNECT;
 	std::string sError;

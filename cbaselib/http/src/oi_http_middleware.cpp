@@ -58,7 +58,7 @@ Coro::Task Middleware::RunAuthentication(const Verify& fnVerify, const Handler& 
 	if (iCode != OI_OK || stContext.sIdentity.empty())
 	{
 		stContext.sIdentity = std::move(sPreviousIdentity);
-		stContext.stReply.iStatus = iCode == OI_ERR_NOT_FOUND || iCode == OI_OK ? 401 : 503;
+		stContext.stReply.iStatus = iCode == OI_ERR_NOT_FOUND || iCode == OI_OK ? Status::HTTP_UNAUTHORIZED : Status::HTTP_SERVICE_UNAVAILABLE;
 		co_return;
 	}
 	co_await fnNext(stContext);
@@ -104,14 +104,14 @@ Coro::Task Middleware::RunLoginLock(const LockKey& fnKey, Redis::RedisLockOption
 	const auto sKey = fnKey(stContext);
 	if (sKey.empty())
 	{
-		stContext.stReply.iStatus = 400;
+		stContext.stReply.iStatus = Status::HTTP_BAD_REQUEST;
 		co_return;
 	}
 	Redis::RedisLock stLock(sKey, stOptions);
 	const auto iAcquire = co_await stLock.TryAcquire();
 	if (iAcquire != OI_OK)
 	{
-		stContext.stReply.iStatus = iAcquire == OI_ERR_EXIST ? 409 : 503;
+		stContext.stReply.iStatus = iAcquire == OI_ERR_EXIST ? Status::HTTP_CONFLICT : Status::HTTP_SERVICE_UNAVAILABLE;
 		co_return;
 	}
 	std::exception_ptr stError;
@@ -157,7 +157,7 @@ Coro::Task Middleware::RunTrace(const TraceLog& fnLog, const Handler& fnNext, Co
 			stContext.stReply.pBodySource->Cancel();
 		}
 		stContext.stReply = {};
-		stContext.stReply.iStatus = 500;
+		stContext.stReply.iStatus = Status::HTTP_INTERNAL_SERVER_ERROR;
 		std::fprintf(stderr, "HTTP handler exception trace=%s\n", stContext.sTraceId.c_str());
 	}
 	stContext.stReply.vHeaders.emplace_back("X-Trace-Id", stContext.sTraceId);

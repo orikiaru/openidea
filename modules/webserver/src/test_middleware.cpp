@@ -142,6 +142,115 @@ OI::Coro::Task GroupIdentity(Context& stContext)
 	stContext.stReply.sBody = stContext.sIdentity;
 	co_return;
 }
+
+OI::Coro::Task StatusFixture(Context& stContext)
+{
+	if (stContext.stRequest.sBody == "created")
+	{
+		stContext.stReply.iStatus = Status::HTTP_CREATED;
+	}
+	else if (stContext.stRequest.sBody == "limited")
+	{
+		stContext.stReply.iStatus = Status::HTTP_TOO_MANY_REQUESTS;
+	}
+	else
+	{
+		stContext.stReply.iStatus = 499;
+	}
+	co_return;
+}
+
+OI::Coro::Task WebSocketEcho(WebSocketSession& stSession)
+{
+	if (stSession.SendText("ready:" + stSession.GetIdentity()) != OI_OK)
+	{
+		co_return;
+	}
+	WebSocketMessage stMessage;
+	std::string sCase;
+	int32_t iResult = OI_OK;
+	while ((iResult = co_await stSession.Receive(stMessage)) == OI_OK)
+	{
+		if (!stMessage.bBinary && stMessage.sData == "last-before-close")
+		{
+			const auto iSid = stSession.GetSessionID();
+			if (stSession.SendText("armed") != OI_OK)
+			{
+				co_return;
+			}
+			for (int iWait = 0; !stSession.IsClosed() && iWait < 500; ++iWait)
+			{
+				co_await OI::Coro::yield(10);
+			}
+			if (!stSession.IsClosed() || stSession.GetSessionID() != iSid)
+			{
+				throw std::runtime_error("fixture did not observe original session close");
+			}
+			const auto iLast = co_await stSession.Receive(stMessage);
+			if (iLast == OI_OK && !stMessage.bBinary && stMessage.sData == "last-message")
+			{
+				const auto iEnd = co_await stSession.Receive(stMessage);
+				std::printf("websocket last complete message before close end=%d\n", iEnd);
+				std::fflush(stdout);
+			}
+			co_return;
+		}
+		if (!stMessage.bBinary && stMessage.sData == "server-close")
+		{
+			stSession.SendText("goodbye");
+			co_return;
+		}
+		if (!stMessage.bBinary && (stMessage.sData == "slow" || stMessage.sData == "reset-output"))
+		{
+			sCase = stMessage.sData;
+			for (int iFrame = 0; iFrame < 3; ++iFrame)
+			{
+				std::string sPayload(1024 * 1024, '\0');
+				for (size_t iOffset = 0; iOffset < sPayload.size(); ++iOffset)
+				{
+					sPayload[iOffset] = static_cast<char>((iOffset + iFrame) % 251);
+				}
+				if (stSession.SendBinary(sPayload) != OI_OK)
+				{
+					throw std::runtime_error("WebSocket fixture could not enqueue burst");
+				}
+			}
+			if (stSession.SendText("burst-end") != OI_OK)
+			{
+				throw std::runtime_error("WebSocket fixture could not enqueue end marker");
+			}
+			std::printf("websocket queued %s\n", sCase.c_str());
+			std::fflush(stdout);
+			continue;
+		}
+		if (!stMessage.bBinary && stMessage.sData == "reset-input")
+		{
+			sCase = stMessage.sData;
+		}
+		else if (sCase == "reset-input")
+		{
+			throw std::runtime_error("incomplete WebSocket input reached application");
+		}
+		if (stMessage.bBinary)
+		{
+			iResult = stSession.SendBinary(stMessage.sData);
+		}
+		else
+		{
+			iResult = stSession.SendText(stMessage.sData);
+		}
+		if (iResult != OI_OK)
+		{
+			co_return;
+		}
+	}
+	if (!sCase.empty())
+	{
+		const auto iSend = stSession.SendText("after-close");
+		std::printf("websocket ended %s receive=%d send=%d\n", sCase.c_str(), iResult, iSend);
+		std::fflush(stdout);
+	}
+}
 }
 
 void WebServer::RegisterMiddlewareTest()
@@ -154,6 +263,8 @@ void WebServer::RegisterMiddlewareTest()
 	Register("POST", "/test-login", Login, {Middleware::Authenticate(Verify), Middleware::LoginLock(LockKey, 500)});
 	Register("GET", "/v1/admin/who", GroupIdentity, {Scope("route")});
 	Register("GET", "/v1/admin/profile", GroupIdentity);
+	Register("POST", "/test-http-status", StatusFixture);
+	RegisterWebSocket("/v1/admin/socket", WebSocketEcho, {Scope("socket")});
 	Register("POST", "/v1/admin/account", GroupIdentity, {Middleware::Authenticate(VerifyAccount)});
 	Use("/v1/admin", {Scope("admin"), Middleware::Authenticate(Verify)});
 	bool bCustomTrace = false;
