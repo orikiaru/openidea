@@ -25,6 +25,7 @@ JSON_MAP_KEYS = {"std::string", "int32_t", "uint32_t", "uint64_t"}
 JSON_SCALARS = ORDERED_SCALARS | {"Bytes"}
 
 DB_KEY_MAX_BYTES = 3072
+UTF8MB4_VARCHAR_MAX_CHARS = 65535 // 4
 
 # 主键列在索引里占的字节：utf8mb4 文本每字符 4 字节，二进制按长度，数值和 bool 按 8 字节上限算。
 # VARCHAR / VARBINARY 还要加长度前缀，最大字节数超过 255 是 2 字节，否则 1 字节。CHAR / BINARY 定长，不加。
@@ -345,7 +346,11 @@ class ProtocolGen:
             name = "std::string" if parsed[1] == "string" else parsed[1]
         numeric = name in ORDERED_SCALARS and name != "std::string"
         if member.db_type:
-            base = DbTypeBase(member.db_type)
+            base, _, size = member.db_type.partition("(")
+            if base == "VARCHAR" and int(size.rstrip(")")) > UTF8MB4_VARCHAR_MAX_CHARS:
+                loginfo(f"field {data.GetName()}.{member.GetName()} (table {data.DbTableName()}, column {member.db_name}): "
+                        f"{member.db_type} exceeds the utf8mb4 limit of {UTF8MB4_VARCHAR_MAX_CHARS} characters")
+                return False
             if base == "BINARY" and not member.db_json and not self.IsDbScalar(parsed):
                 loginfo(f"PB field {data.GetName()}.{member.GetName()} (table {data.DbTableName()}, column {member.db_name}) "
                         f"cannot use {member.db_type}: MySQL zero-pads fixed-width values. Use VARBINARY or BLOB.")

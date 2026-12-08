@@ -16,6 +16,7 @@
 #include <deque>
 #include <list>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <utility>
@@ -399,7 +400,7 @@ class HttpSession : public ::OI::Net::TlsSession
 	std::string m_sBody;
 	size_t m_iHeaderBytes;
 	uint64_t m_iContentLength;
-	size_t m_iChunkPosition;
+	std::optional<size_t> m_stChunkRemaining;
 	unsigned m_iInterimResponses;
 	int32_t m_iStatus;
 	bool m_bHeadersReady;
@@ -430,7 +431,7 @@ Call::Request::~Request() = default;
 HttpSession::~HttpSession() = default;
 
 HttpSession::HttpSession(HttpSessionManager& stManager, const Origin& stOrigin, const Net::TlsClientContext* pTls)
-    : Net::TlsSession(&stManager, pTls, stOrigin.sHost), m_stOrigin(stOrigin), m_iHeaderBytes(0), m_iContentLength(0), m_iChunkPosition(0), m_iInterimResponses(0), m_iStatus(0), m_bHeadersReady(false), m_bHasLength(false), m_bChunked(false), m_bCloseAfter(false), m_bActive(false)
+    : Net::TlsSession(&stManager, pTls, stOrigin.sHost), m_stOrigin(stOrigin), m_iHeaderBytes(0), m_iContentLength(0), m_iInterimResponses(0), m_iStatus(0), m_bHeadersReady(false), m_bHasLength(false), m_bChunked(false), m_bCloseAfter(false), m_bActive(false)
 {
 }
 
@@ -457,7 +458,7 @@ bool HttpSession::BeginResponse(const Call::Request& stCall)
 	m_sBody.clear();
 	m_iHeaderBytes = 0;
 	m_iContentLength = 0;
-	m_iChunkPosition = 0;
+	m_stChunkRemaining.reset();
 	m_iInterimResponses = 0;
 	m_iStatus = 0;
 	m_bHeadersReady = false;
@@ -633,9 +634,29 @@ bool HttpSession::ParseHeaders(size_t iHeaderEnd)
 
 bool HttpSession::ConsumeChunks()
 {
+	size_t iPosition = std::exchange(m_iHeaderBytes, 0);
 	for (;;)
 	{
-		const auto sRest = std::string_view(m_sIncoming).substr(m_iChunkPosition);
+		if (m_stChunkRemaining)
+		{
+			const size_t iCount = std::min(*m_stChunkRemaining, m_sIncoming.size() - iPosition);
+			m_sBody.append(m_sIncoming, iPosition, iCount);
+			iPosition += iCount;
+			*m_stChunkRemaining -= iCount;
+			// 剩余长度为零时仍须收到本块的 CRLF，才能读取下一块长度。
+			if (m_sIncoming.size() - iPosition < 2)
+			{
+				break;
+			}
+			if (m_sIncoming.compare(iPosition, 2, "\r\n") != 0)
+			{
+				Fail("chunk");
+				return true;
+			}
+			iPosition += 2;
+			m_stChunkRemaining.reset();
+		}
+		const auto sRest = std::string_view(m_sIncoming).substr(iPosition);
 		const auto iEnd = sRest.find("\r\n");
 		if (Detail::ChunkLineTooLong(sRest, iEnd))
 		{
@@ -644,11 +665,11 @@ bool HttpSession::ConsumeChunks()
 		}
 		if (iEnd == sRest.npos)
 		{
-			return false;
+			break;
 		}
-		const size_t iLineEnd = m_iChunkPosition + iEnd;
+		const size_t iLineEnd = iPosition + iEnd;
 		uint64_t iSize = 0;
-		if (!ParseHex(m_sIncoming, m_iChunkPosition, iLineEnd, iSize))
+		if (!ParseHex(m_sIncoming, iPosition, iLineEnd, iSize))
 		{
 			Fail("chunk");
 			return true;
@@ -656,10 +677,10 @@ bool HttpSession::ConsumeChunks()
 		size_t iDataAt = iLineEnd + 2;
 		if (iSize == 0)
 		{
-			size_t iPosition = iDataAt;
+			size_t iTrailer = iDataAt;
 			for (;;)
 			{
-				size_t iEnd = m_sIncoming.find("\r\n", iPosition);
+				size_t iEnd = m_sIncoming.find("\r\n", iTrailer);
 				if (iEnd == std::string::npos)
 				{
 					if (m_sIncoming.size() - iDataAt > kMaxHeader)
@@ -667,39 +688,33 @@ bool HttpSession::ConsumeChunks()
 						Fail("trailer");
 						return true;
 					}
-					return false;
+					break;
 				}
 				if (iEnd + 2 - iDataAt > kMaxHeader ||
-				    (iEnd != iPosition && !Detail::ValidFieldLine(std::string_view(m_sIncoming).substr(iPosition, iEnd - iPosition))))
+				    (iEnd != iTrailer && !Detail::ValidFieldLine(std::string_view(m_sIncoming).substr(iTrailer, iEnd - iTrailer))))
 				{
 					Fail("trailer");
 					return true;
 				}
-				if (iEnd == iPosition)
+				if (iEnd == iTrailer)
 				{
 					Succeed(iEnd + 2);
 					return true;
 				}
-				iPosition = iEnd + 2;
+				iTrailer = iEnd + 2;
 			}
+			break;
 		}
-		if (iSize > kMaxBody || m_sBody.size() + (size_t)iSize > kMaxBody)
+		if (iSize > kMaxBody - m_sBody.size())
 		{
 			Fail("size");
 			return true;
 		}
-		if (m_sIncoming.size() < iDataAt + (size_t)iSize + 2)
-		{
-			return false;
-		}
-		if (m_sIncoming.compare(iDataAt + static_cast<size_t>(iSize), 2, "\r\n") != 0)
-		{
-			Fail("chunk");
-			return true;
-		}
-		m_sBody.append(m_sIncoming, iDataAt, (size_t)iSize);
-		m_iChunkPosition = iDataAt + (size_t)iSize + 2;
+		m_stChunkRemaining = static_cast<size_t>(iSize);
+		iPosition = iDataAt;
 	}
+	m_sIncoming.erase(0, iPosition);
+	return false;
 }
 
 bool HttpSession::Consume()
@@ -733,7 +748,6 @@ bool HttpSession::Consume()
 		}
 		m_bHeadersReady = true;
 		m_iHeaderBytes = iHeaderEnd + 4;
-		m_iChunkPosition = m_iHeaderBytes;
 		if (m_pSink && m_iStatus != Status::HTTP_NO_CONTENT && m_iStatus != Status::HTTP_NOT_MODIFIED)
 		{
 			m_stStreamBody.Begin(m_bChunked, m_bHasLength, m_iContentLength);

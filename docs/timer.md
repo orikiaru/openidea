@@ -53,7 +53,7 @@ libuv 到点调用 `OnSignal`，`OnSignal` 在 poll 线程上直接执行 `Updat
 
 应用层时长只有 `OI::Timer::MS`。`Milliseconds`、`Seconds`、`Minutes`、`Hours`、`Days` 在构造时换成毫秒。单调钟用 `SteadyMilliseconds()`，不受系统校时影响。
 
-Redis 的超时不走这条时间轮，另有一个 200 毫秒的周期定时器扫等待队列，超时来自 `RedisClient.timeout_ms`。`RedisExpire` 的参数也是 `MS`，发给 Redis 的 `EXPIRE` 用整秒。RPC 超时由 `RpcCallManager::OnTickUpdate` 每跳扫描：分桶仍按 200 毫秒刻度，桶内按精确截止时间判断，计时用 `OI::Timer::SteadyMilliseconds`。多线程下扫描协程在工人线程，单线程在 poll 线程的运行队列。超时精度取决于时间轮一跳（`offset_ms`，正常 10–50 毫秒）。
+Redis 的超时不走这条时间轮，另有一个 200 毫秒的周期定时器扫等待队列，超时来自 `RedisClient.timeout_ms`。`RedisExpire` 的参数也是 `MS`，发给 Redis 的 `PEXPIRE` 按毫秒设置。RPC 超时由 `RpcCallManager::OnTickUpdate` 每跳扫描：分桶仍按 200 毫秒刻度，桶内按精确截止时间判断，计时用 `OI::Timer::SteadyMilliseconds`。多线程下扫描协程在工人线程，单线程在 poll 线程的运行队列。超时精度取决于时间轮一跳（`offset_ms`，正常 10–50 毫秒）。
 
 ## 日历时间与 Unix 秒
 

@@ -78,48 +78,46 @@ inline bool FromDbBool(const std::string& sBytes, bool& bOutput)
 	return false;
 }
 
-inline bool ParseDbDouble(const std::string& sBytes, double& dOutput)
+template <typename T>
+bool FromDbReal(const std::string& sBytes, T& stOutput)
 {
+	static_assert(std::is_same_v<T, float> || std::is_same_v<T, double>);
 	if (sBytes.empty())
 	{
 		return false;
 	}
 	const char* pBegin = sBytes.data();
 	const char* pEnd = pBegin + sBytes.size();
-	double dValue = 0;
-	const std::from_chars_result stParsed = std::from_chars(pBegin, pEnd, dValue, std::chars_format::general);
-	if (stParsed.ec != std::errc() || stParsed.ptr != pEnd || !std::isfinite(dValue))
-	{
-		return false;
-	}
-	dOutput = dValue;
-	return true;
-}
-
-template <typename T>
-bool FromDbReal(const std::string& sBytes, T& stOutput)
-{
-	static_assert(std::is_same_v<T, float> || std::is_same_v<T, double>);
-	double dValue = 0;
-	if (!ParseDbDouble(sBytes, dValue))
+	T stValue = 0;
+	const auto stParsed = std::from_chars(pBegin, pEnd, stValue, std::chars_format::general);
+	if (stParsed.ptr != pEnd)
 	{
 		return false;
 	}
 	if constexpr (std::is_same_v<T, float>)
 	{
-		const float fValue = static_cast<float>(dValue);
-		if (!std::isfinite(fValue))
+		// 保留旧接口对极小有限 double 舍入到带符号零的行为。
+		if (stParsed.ec == std::errc::result_out_of_range)
 		{
-			return false;
+			double dTiny = 0;
+			if (FromDbReal(sBytes, dTiny) && std::abs(dTiny) <= std::numeric_limits<float>::denorm_min() / 2.0)
+			{
+				stOutput = std::signbit(dTiny) ? -0.0f : 0.0f;
+				return true;
+			}
 		}
-		stOutput = fValue;
-		return true;
 	}
-	else
+	if (stParsed.ec != std::errc() || !std::isfinite(stValue))
 	{
-		stOutput = dValue;
-		return true;
+		return false;
 	}
+	stOutput = stValue;
+	return true;
+}
+
+inline bool ParseDbDouble(const std::string& sBytes, double& dOutput)
+{
+	return FromDbReal(sBytes, dOutput);
 }
 
 inline bool FromDbText(const std::string& sBytes, std::string& sOutput)

@@ -24,13 +24,15 @@ def check_mysql_migrations(client, env, directory):
         if actual != expected:
             raise RuntimeError(f"mysql migration: expected {expected!r}, got {actual!r}")
 
-    def export(schema):
-        source = directory / "players.proto"
+    def export(schema, table="player"):
+        project = directory / table
+        project.mkdir(exist_ok=True)
+        source = project / "schema.proto"
         source.write_text(schema, encoding="utf-8")
         subprocess.run([sys.executable, str(ROOT / "cbaselib/proto/proto_tool/main.py"),
-                        "--mysql-script-dir=" + str(directory / "sql"), "--data-only", str(directory / "headers"),
+                        "--mysql-script-dir=" + str(project / "sql"), "--data-only", str(project / "headers"),
                         "--", str(source)], env=env, check=True, timeout=30)
-        return (directory / "sql/player.sql").read_text(encoding="utf-8")
+        return (project / "sql" / (table + ".sql")).read_text(encoding="utf-8")
 
     sql("CREATE DATABASE oi_schema_migration", database="oi_regression")
     original = """rpcdata Player db {
@@ -75,6 +77,14 @@ def check_mysql_migrations(client, env, directory):
     sql(export(next_version), error="Duplicate entry")
     equal(sql(fields), "zone\nrole\nvBlob\ncoins")
     equal(sql("SELECT COUNT(*) FROM player WHERE coins=42"), "2")
+
+    wide = """rpcdata WideText db {
+        0 [dbkey] uint32_t iId;
+        1 [dbtype VARCHAR 16380] string sName;
+    }"""
+    sql(export(wide, "widetext"))
+    equal(sql("SELECT CHARACTER_MAXIMUM_LENGTH, CHARACTER_SET_NAME FROM information_schema.COLUMNS "
+              "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='widetext' AND COLUMN_NAME='sName'"), "16380\tutf8mb4")
 
     # Import the actual application and framework deliverables, including their complete type mappings.
     for file in ("dbsample.sql", "framework/oi_service_instance.sql"):

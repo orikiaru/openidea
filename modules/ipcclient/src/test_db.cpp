@@ -580,6 +580,18 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckNativeFloat(OI::Db::Client& stMysql, 
 	float fScalar = 0;
 	iStatus = co_await stMysql.Scalar(sSelect + " WHERE v=-1", {}, fScalar, stError);
 	Expect(iBad, iStatus == OI_OK && std::bit_cast<uint32_t>(fScalar) == std::bit_cast<uint32_t>(vExpected.front()), "native FLOAT scalar bits");
+	const std::string sMidpoints = "SELECT 1.00000005960464477539062501 AS above_mid, 1.000000059604644775390625 AS at_mid, "
+	                               "1.00000005960464477539062499 AS below_mid, '-1e-60' AS tiny, '1e100' AS overflowed";
+	iStatus = co_await stMysql.Call(sMidpoints, {}, stResult, stError);
+	Expect(iBad, iStatus == OI_OK && stResult.vRows.size() == 1, "select DECIMAL midpoints");
+	if (iStatus == OI_OK && stResult.vRows.size() == 1)
+	{
+		const auto& stRow = stResult.vRows.front();
+		Expect(iBad, std::bit_cast<uint32_t>(stRow.at("above_mid").as_float()) == 0x3f800001u, "DECIMAL above float midpoint");
+		Expect(iBad, stRow.at("at_mid").as_float() == 1.0f && stRow.at("below_mid").as_float() == 1.0f, "DECIMAL at and below float midpoint");
+		Expect(iBad, std::bit_cast<uint32_t>(stRow.at("tiny").as_float()) == 0x80000000u, "float underflow keeps negative zero");
+		Expect(iBad, !stRow.at("overflowed").is_float(), "float overflow rejected");
+	}
 	LOG_TRACE("mysql native FLOAT roundtrip bad=%d", iBad);
 	co_return iBad;
 }

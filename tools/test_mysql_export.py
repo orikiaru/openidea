@@ -25,6 +25,23 @@ def generate(root, spec):
 
 
 class MysqlExportTest(unittest.TestCase):
+    def test_utf8mb4_varchar_length(self):
+        spec = "rpcdata Player db { 0 [dbkey] uint32_t iId; 1 [db name] [dbtype %s] string sName; }"
+        for length in (16384, 65535):
+            with self.subTest(length=length), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                rejected = generate(root, spec % f"VARCHAR {length}")
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertIn(f"field Player.sName (table player, column name): VARCHAR({length})", rejected.stdout)
+                self.assertIn("utf8mb4 limit of 16383 characters", rejected.stdout)
+                self.assertFalse((root / "sql/player.sql").exists())
+        for kind, length in (("VARCHAR", 16383), ("VARBINARY", 65535)):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                accepted = generate(root, spec % f"{kind} {length}")
+                self.assertEqual(accepted.returncode, 0, accepted.stdout)
+                self.assertIn(f"`name` {kind}({length})", (root / "sql/player.sql").read_text(encoding="utf-8"))
+
     def test_pb_columns_require_variable_width_binary(self):
         for field_type, field in [("vector<int32_t>", "vValues"), ("map<string, int32_t>", "mValues"), ("Child", "stChild")]:
             with self.subTest(field=field), tempfile.TemporaryDirectory() as temp:

@@ -79,6 +79,26 @@ class StreamResponseFixture(socketserver.BaseRequestHandler):
                 return
             request += part
         path = request.split(b" ", 2)[1]
+        if path.startswith(b"/buffered-limit-"):
+            size = 8 * 1024 * 1024
+            pattern = bytes(range(251))
+            body = (pattern * (size // len(pattern) + 1))[:size]
+            if path == b"/buffered-limit-length":
+                self.request.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 8388608\r\n\r\n" + body)
+                return
+            chunk = {b"/buffered-limit-small": 512, b"/buffered-limit-medium": 4096,
+                     b"/buffered-limit-single": size, b"/buffered-limit-over": 512}[path]
+            wire = bytearray(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+            header = f"{chunk:x}\r\n".encode()
+            for offset in range(0, size, chunk):
+                wire.extend(header)
+                wire.extend(body[offset:offset + chunk])
+                wire.extend(b"\r\n")
+            if path == b"/buffered-limit-over":
+                wire.extend(b"1\r\n!\r\n")
+            wire.extend(b"0\r\nX-Test: done\r\n\r\n")
+            self.request.sendall(wire)
+            return
         if path in (b"/buffered-eof-exact", b"/buffered-eof-over"):
             over = path.endswith(b"-over")
             header = b"HTTP/1.1 200 OK\r\nConnection: close\r\n"

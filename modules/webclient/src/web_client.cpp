@@ -909,6 +909,28 @@ OI::Coro::Task WebClient::Run()
 		{
 			OI::Http::Client stFixtureClient("127.0.0.1", iStreamFixturePort, 120000, false);
 			{
+				std::string sExpected(8 * 1024 * 1024, '\0');
+				for (size_t iIndex = 0; iIndex < sExpected.size(); ++iIndex)
+				{
+					sExpected[iIndex] = static_cast<char>(iIndex % 251);
+				}
+				for (const auto* pPath : {"/buffered-limit-length", "/buffered-limit-small", "/buffered-limit-medium", "/buffered-limit-single"})
+				{
+					auto stReply = co_await stFixtureClient.Get(pPath);
+					if (stReply.iCode != OI_OK || stReply.iStatus != 200 || stReply.sBody != sExpected)
+					{
+						LOG_ERROR("web buffered limit path=%s code=%d status=%d bytes=%zu", pPath, stReply.iCode, stReply.iStatus, stReply.sBody.size());
+						++iBadLocal;
+					}
+				}
+				auto stOver = co_await stFixtureClient.Get("/buffered-limit-over");
+				if (stOver.iCode != OI_ERR_PROTOCOL || stOver.iStatus != 200 || !stOver.sBody.empty())
+				{
+					LOG_ERROR("web buffered chunk over limit code=%d status=%d bytes=%zu", stOver.iCode, stOver.iStatus, stOver.sBody.size());
+					++iBadLocal;
+				}
+			}
+			{
 				auto stExact = co_await stFixtureClient.Get("/buffered-eof-exact");
 				if (stExact.iCode != OI_OK || stExact.iStatus != 200)
 				{
