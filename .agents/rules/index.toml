@@ -141,3 +141,30 @@ example = "AGENTS.md「提交就是提交并推送」"
 keywords = ["提交", "推送", "子模块", "todo"]
 paths = []
 content = []
+
+[[route]]
+id = "review"
+doc = "docs/review.md"
+section = ""
+example = "按真实调用顺序追到业务结果；背压验收见 WebSocket 队列回归"
+keywords = ["review", "审查", "提交前自审", "code review"]
+paths = []
+content = []
+
+[[route]]
+id = "key-rules"
+doc = "docs/09-key-rules.md"
+section = ""
+example = "成员遮蔽见第 8 节；捕获和跨挂起引用见第 6、7 节"
+keywords = ["命名规范", "命名", "改名", "重命名", "遮蔽", "默认捕获", "悬空引用", "未定义行为", "UB"]
+paths = []
+content = []
+
+[[route]]
+id = "review-pitfalls"
+doc = "docs/review-pitfalls.md"
+section = ""
+example = "按实际调用链核对接口契约和结果"
+keywords = ["调用规范", "API 审查", "API review", "接口审查", "悬空引用", "未定义行为", "UB"]
+paths = []
+content = []

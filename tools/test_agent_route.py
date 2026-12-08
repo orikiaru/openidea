@@ -98,6 +98,20 @@ class UserPromptTests(HookTestBase):
     def test_plain_prompt_silent(self):
         self.assert_silent(self.prompt('继续'))
 
+    def test_review_rules_match_requested_contract(self):
+        for sPrompt, vDocs in (
+            ('提交前自审', ['docs/review.md']),
+            ('命名规范', ['docs/09-key-rules.md']),
+            ('调用规范', ['docs/review-pitfalls.md']),
+            ('API review', ['docs/review.md', 'docs/review-pitfalls.md']),
+            ('这里可能发生UB', ['docs/09-key-rules.md', 'docs/review-pitfalls.md']),
+        ):
+            with self.subTest(prompt=sPrompt):
+                sContext = self.assert_context(self.prompt(sPrompt))
+                for sDoc in vDocs:
+                    self.assertIn(sDoc, sContext)
+        self.assert_silent(self.prompt('stub'))
+
     def test_ascii_whole_word(self):
         self.assertIn('docs/coroutine.md', self.assert_context(self.prompt('TaskScope 怎么用')))
         self.assertIn('docs/coroutine.md', self.assert_context(self.prompt('改一下task')))

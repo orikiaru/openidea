@@ -55,6 +55,9 @@
 
 # Review 与开发优先级
 
+Review 按[审查规范](docs/review.md)执行。对本次新增或修改的代码，命名和公开接口按[关键规则](docs/09-key-rules.md)与[调用规范](docs/review-pitfalls.md)核对。
+命中明令禁止的写法应定位到行并要求修正。跨线程、跨挂起或后台借用必须能说明所有者、最后一次访问和释放顺序，证据不足时保留待验证，不能判为通过。
+
 - 逻辑稳定是第一优先级：结果正确、生命周期安全、并发状态一致、异常收尾完整；其次是应用层调用简单直接，以及故障有据可查。
 - 已确认的崩溃、UB、数据错误、回包错配、丢失唤醒等正确性问题应及时修复，不等线上出事故。Review 必须说明触发条件、代码依据、实际后果和最小修复方向，推测风险单独标明。
 - 每次框架 review（含提交前自审）都要沿受影响的调用链，从触发事件追到业务调用方，核对线程边界、返回码、输出内容和资源最终归属。即使 diff 只改一层，也要读上下游怎样解释结果。例如正文收到一半时，要分别核对正常 FIN 和异常 RST 最终让调用方拿到什么。
@@ -150,6 +153,9 @@ Redis 标准接口只提供单 key 接口，禁止隐式多 key 查询或自动�
 | 时间、计时、GetTime、毫秒、过期、ttl、缓存 | `docs/develop.md` 的第 5 节 | `cbaselib/timer/inc/oi_timer_helper.h` 的 `GetTime` |
 | 测试、回归、补用例、全量、矩阵、验收、clangd、logd、TestEcho、TestLog、TestRedis、TestHold、run_regressions、test_matrix | `docs/testing.md` 的硬性约束 | `modules/ipcclient/src/test_udp.cpp` 的 `TestUdp`；另见 `docs/develop.md` 第 7 节，远程 Linux 另读 `.agents/skills/linux-remote-test/SKILL.md` |
 | 提交、推送、子模块、todo | `docs/develop.md` 的第 8 节 | AGENTS.md「提交就是提交并推送」 |
+| review、审查、提交前自审、code review | `docs/review.md` | 按真实调用顺序追到业务结果；背压验收见 WebSocket 队列回归 |
+| 命名规范、命名、改名、重命名、遮蔽、默认捕获、悬空引用、未定义行为、UB | `docs/09-key-rules.md` | 成员遮蔽见第 8 节；捕获和跨挂起引用见第 6、7 节 |
+| 调用规范、API 审查、API review、接口审查、悬空引用、未定义行为、UB | `docs/review-pitfalls.md` | 按实际调用链核对接口契约和结果 |
 
 <!-- route-index:end -->
 
