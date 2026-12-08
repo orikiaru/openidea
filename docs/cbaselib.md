@@ -42,11 +42,37 @@
 
 `timer` 是分层时间轮，类型在 `OI::Timer`，见 [定时器](timer.md)。应用层时长是 `MS`，由 `Milliseconds`、`Seconds`、`Minutes`、`Hours`、`Days` 构造。
 
-`logger` 是日志客户端，类型在 `OI::Log`。业务进程用它把日志发到 `logd`。`logd` 自己的服务端在 `cbaselib/logd`。没有活动会话时 `SendLog` 把完整帧放入待发队列，额度为 4 MiB 与发送队列上限中较小者；放不下返回 `OI_ERR_BUSY`，调用方自己决定要不要再试。有活动会话时返回发送接口的结果，失败不自动回退到待发队列。`OI_OK` 只表示当前已接纳，不保证对端已经收到或落盘。格式化日志入口先写 stdout，再返回本地 sink 或客户端的结果；忽略非零返回码可能使文件缺少该条日志。
+`logger` 是日志客户端，类型在 `OI::Log`。业务进程的 `[Log] mode` 默认是 `remote`，也可显式写 `mode = "remote"`，沿用发送到 `logd` 的行为。`min_level` 默认 `debug`，可设置为 `debug`、`info`、`warning` 或 `error`，级别名称不区分大小写；兼容旧调用的 TRACE 枚举和 `min_level = "TRACE"` 配置均按 debug 处理。低于阈值的日志不会格式化、入队或远发。
 
-日志直接写入 `[Log] root_path`，不创建日期子目录；五个级别分别使用 `trace_YYYY-MM-DD.log.txt`、`debug_YYYY-MM-DD.log.txt`、`info_YYYY-MM-DD.log.txt`、`warning_YYYY-MM-DD.log.txt` 和 `error_YYYY-MM-DD.log.txt`，日期按日志服本地时间确定。例如 `root_path = "../logs"` 时，2024 年 1 月 2 日的 info 日志写入 `../logs/info_2024-01-02.log.txt`。跨日切换到新日期文件；同日重启会追加到已有文件，保留此前内容。
+日志宏传一个参数时按流插入解释，可在括号里拼成完整的一行；调用返回入队状态。裸字符串中的 `%`、`%%` 和 `%s` 均原样保留，`std::string`、已有 `std::ostringstream` 和支持 `std::ostream` 插入的自定义类型也可直接使用。两个及以上参数沿用 printf 格式化。
 
-logd 的 `[Log] max_pending_bytes` 默认 64MiB，所有日志级别共享，包含排队和正在写入、尚未 fflush 的批次及时间前缀。满时保留完整输入帧并暂停该连接读取，写线程完成后通过 poll 恢复；连接关闭后仍排空已读取的完整帧。进程正常退出先排空等待会话，再 join 写线程。本地日志返回 `OI_ERR_BUSY` 表示当前不能接纳，仍已按原规则输出到 stdout；不能在 poll 中阻塞等待磁盘。此限额不含接收缓冲、内核缓冲及分配器开销，不是 RSS 上限。
+```cpp
+int32_t iCode = LOG_DEBUG("id=" << id << " value=" << customValue);
+LOG_INFO("progress 100% %% %s");
+LOG_INFO(sMessage);       // std::string
+LOG_INFO(existingStream); // std::ostringstream
+LOG_INFO(std::hex << std::setw(4) << id);
+LOG_INFO("id=%d", id);   // 多参数 printf 格式化
+```
+
+`customValue` 可通过为其类型定义 `std::ostream& operator<<(std::ostream&, const 类型&)` 输出。被级别过滤时，整个单参数表达式不会求值。流插入抛出异常时不会输出半行。
+
+不依赖 `logd` 的进程内异步日志配置示例（加入业务进程的 TOML 配置）：
+
+```toml
+[Log]
+mode = "local"
+root_path = "./logs" # 可省略，默认当前工作目录
+min_level = "warning" # 保留 warning 和 error；省略时为 debug
+```
+
+本地模式把接纳的日志按接纳顺序追加到 `root_path/local.log.txt`，运行中不再向 stdout 写副本。队列有界，满时返回 `OI_ERR_BUSY`；磁盘故障会暴露出来，调用方应检查返回结果。正常停止时排空队列、刷新并关闭文件，不保证意外掉电时的数据持久化。`OI_OK` 表示已接纳，不表示已经写盘。
+
+远程模式没有活动会话时 `SendLog` 把完整帧放入待发队列，额度为 4 MiB 与发送队列上限中较小者；放不下返回 `OI_ERR_BUSY`，调用方自己决定要不要再试。有活动会话时返回发送接口的结果，失败不自动回退到待发队列。`OI_OK` 只表示当前已接纳，不保证对端已经收到或落盘。远程模式格式化日志入口仍写 stdout；忽略非零返回码可能使文件缺少该条日志。`logd` 自己的服务端在 `cbaselib/logd`。
+
+远程日志由 logd 直接写入其 `[Log] root_path`，不创建日期子目录；四个级别分别使用 `debug_YYYY-MM-DD.log.txt`、`info_YYYY-MM-DD.log.txt`、`warning_YYYY-MM-DD.log.txt` 和 `error_YYYY-MM-DD.log.txt`，日期按日志服本地时间确定。例如 `root_path = "../logs"` 时，2024 年 1 月 2 日的 info 日志写入 `../logs/info_2024-01-02.log.txt`。跨日切换到新日期文件；同日重启会追加到已有文件，保留此前内容。
+
+logd 的 `[Log] max_pending_bytes` 默认 64MiB，所有日志级别共享，包含排队和正在写入、尚未 fflush 的批次及时间前缀。满时保留完整输入帧并暂停该连接读取，写线程完成后通过 poll 恢复；连接关闭后仍排空已读取的完整帧。进程正常退出先排空等待会话，再 join 写线程。logd 自身日志返回 `OI_ERR_BUSY` 表示当前不能接纳，仍已按原规则输出到 stdout；不能在 poll 中阻塞等待磁盘。此限额不含接收缓冲、内核缓冲及分配器开销，不是 RSS 上限。
 
 `python3 tools/run_regressions.py --case log-backpressure` 使用现有 TestLog 发送 64MiB，在 Linux 通过临时 LD_PRELOAD、Windows 通过测试钩子延迟 logd 写盘线程，核对每条落盘正文和行数、实际字节、队列峰值不超限、发生暂停且最终 pending=0；普通日志用例继续验证 1GiB 吞吐。所有测试行正文相同，因此这些断言不能证明逐条 FIFO 或排除丢失和重复互相抵消；TestLog 直接调用 `SendLog`，也没有逐次断言返回码或格式化入口的 stdout。断连时已接纳与被拒绝的各条日志及恢复后的落盘仍需单独验证。全套 `--case all` 包含慢盘用例，两种客户端/服务端线程模式均需运行。
 

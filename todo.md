@@ -63,11 +63,11 @@ Windows 清理拒绝继续等失败瞬间的占用快照；Redis late ping 的�
 
 - **价值**：让业务知道日志究竟被接纳、拒绝还是允许丢弃，并能从已有返回码/落盘证据定位；先定合同，不默认改变发送策略。
 - **当前证据**：[WriteLog](<cbaselib/logd/src/log_manager.cpp#L170-L199>)为 **FIFO 公平性**，182 行已明确新网络帧/本地日志不能越过等待者，不能再写「满时注释与实现不符」。本地 `pSession=null` 遇 BUSY，若调用方忽略错误，文件可能未留存。
-- **证据边界**：[日志入口先 fwrite stdout](<cbaselib/logger/src/oi_log.cpp#L108-L116>)，所以不是所有日志无声消失。
+- **证据边界**：远程模式的日志入口仍写 stdout；本地文件模式运行中不写 stdout，入队成功只表示已接纳，不保证已经落盘，队列满或写入失败应检查返回码及诊断。
   - [已连接发送失败无回退](<cbaselib/proto/src/oi_rpc_session_manager.cpp#L195-L222>)与 [LogClient 返回码](<cbaselib/logger/src/oi_log_client.cpp#L31-L45>)使忽略错误的远端日志也可能未留存，不能把「未接纳」与「已接纳后丢失」混为一谈。
 - **最小方向**：明确接受丢弃/拒绝与有限重试合同，核对调用方处理和已有诊断；不擅改 [既定直连断线不暂存策略](<docs/fixed.md#2026-11-21-已定策略>)，不无限缓存，不无端新增大型诊断系统。
 - **若合同要求补发**：仅对确定未接纳帧有界排队，防重复；必须处理健康连接 BUSY 后恢复排空。[现 pending 只在 OnAddSession 排](<cbaselib/proto/src/oi_rpc_session_manager.cpp#L95-L113>)，不能光 push pending 就称修好。
-- **验收**：真实背压/断连，分别核对调用返回码、stdout 与文件/远端实际落盘，验证容量、FIFO、恢复排空和无重复，不能只看 enqueue_rate 或后续日志恢复。
+- **验收**：本地文件模式核对接纳/拒绝返回码、写入故障和文件内容；远程模式以真实背压/断连分别核对返回码、stdout 与远端实际落盘，验证容量、FIFO、恢复排空和无重复，不能只看 enqueue_rate 或后续日志恢复。
 - **本轮定向结果**：Windows 与远程 Linux 的单线程、多线程 `log-contract` 四路通过。真实停止日志服并观察断线后，填满有界待发队列、恢复日志服，检查接纳与 BUSY 返回、stdout、停服后的真实文件顺序、拒绝项不落盘和最终项不重复。Linux 两路均输出 `log contract accepted=57 busy=1 stdout=all disk=fifo final=1 PASS`，定向耗时分别 2.768 秒、2.927 秒，前后清理成功。该场景在观察到断线后发送，**尚未覆盖活动会话发送与断连交错竞态**，不能由此推断该竞态的交付结果；本轮未跑完整矩阵。
 
 ## 5. UDP EAGAIN 写关注：先可控拥塞验证，再最小退避

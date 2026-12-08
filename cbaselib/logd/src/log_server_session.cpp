@@ -71,9 +71,10 @@ void LogServerSession::OnDataIn()
 			}
 			break;
 		}
-		if (stRecord.iLevel >= 0 && stRecord.iLevel < LOG_LEVEL::LOG_LEVEL_COUNT)
+		if (stRecord.iLevel >= 0 && stRecord.iLevel <= LOG_LEVEL_COUNT)
 		{
-			const int32_t iStatus = LogManager::GetInstance().WriteLog((LOG_LEVEL)stRecord.iLevel, stRecord.sText.data(), stRecord.sText.size(), this);
+			const auto iLevel = stRecord.iLevel == 0 ? LOG_DEBUG : static_cast<LOG_LEVEL>(stRecord.iLevel - 1);
+			const int32_t iStatus = LogManager::GetInstance().WriteLog(iLevel, stRecord.sText.data(), stRecord.sText.size(), this);
 			if (iStatus == OI_ERR_BUSY)
 			{
 				stPacket.RollBack();

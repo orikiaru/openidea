@@ -2,6 +2,18 @@
 
 全量四组都通过时，改写下面的「全量」，只留最近一次。写明日期、平台、线程模式、通过项数，以及机器的 CPU 型号和实测频率。只跑了部分用例不要写成全量通过。操作步骤仍在 [testing.md](testing.md)。
 
+## 日志输出业务回归（2026-12-08）
+
+最终增量构建后，Windows MSVC x64 Release 多线程和单线程的业务 `all` 各 27 项通过，Unix 专属 `tcp-error-rearm` 跳过；测试前后按归属清理正常。CPU Intel Core i9-11900K，3504 MHz。结果分别在 `.local/log-output-win-20261208/mt-all` 和 `.local/log-output-win-20261208/st-all`。这次是业务 `all`，与下方包含 MySQL 的矩阵记录分开。
+
+Windows 初版检查运行中活动日志文件时遇到共享冲突，夹具已改为关闭进程后核对文件内容。
+
+远程 Linux GCC 13 Release 多线程和单线程均干净构建，定向 `log-output` 及业务 `all` 28/28 通过，测试前后按归属清理成功。多线程 CPU Intel Xeon Platinum 8255C，2494.140 MHz；单线程 CPU Intel Xeon Gold 6271C，2593.904 MHz。结果分别在 `~/openidea-test-results/logclean-{mt,st}-{target,all}`。两路均通过 FIFO 2 MiB 阻塞、拒绝及排空检查，并验证 `/dev/full` 写入故障以非零状态退出。
+
+Linux 单线程首轮因文件旧 mtime 复用了不含 TRACE 解析的旧对象；干净构建后同一断言通过。本次只记录业务 `all`，未运行该版本额外 MySQL 或 ASan。
+
+最终括号内流式日志版本的 `log-output` 专项在 Windows 和远程 Linux 单、多线程四路均通过，归属清理成功；覆盖前置、覆盖、摘除恢复及百分号原样输出和 printf。Windows 结果为 `.local/log-output-win-20261208/{mt,st}-atomic`，Linux 为 `~/openidea-test-results/log-restore-{mt,st}`。上述业务 `all` 对应较早版本，最终版本本次只运行该专项。
+
 ## 应用启动与错误诊断验收（2026-11-27）
 
 本轮受测 HEAD `b5a27ecca98f9053d72fb851bfdde38f482def60` 加工作区改动；四路全量的 poll 基线不完全相同，不能记为拟提交树四路全量。Windows MT/ST 和远程 Linux MT 全量含本地未提交的 `oi_poll.cpp` 差异（SHA-256 `50c2e641123e266e60a3f23a9694ff9d3d30227473127c7715f57c45f2ae0016`）；远程 Linux ST 全量及其余三路定向补验使用 HEAD 版 poll（SHA-256 `5586b5860e9f783ff230c96b9111cc354c3181baaecff0920b3c5c868f91c3b9`）。

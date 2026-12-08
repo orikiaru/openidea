@@ -12,6 +12,7 @@
 #include "log_file_instance.h"
 #include "oi_config.h"
 #include "oi_log_frame.h"
+#include "oi_log_output.h"
 #include "log_server_session.h"
 
 time_t LogManager::ReadLogTime(tm& stCalendarTime)
@@ -141,8 +142,6 @@ static std::string GetLogLvName(LOG_LEVEL iLevel)
 {
 	switch (iLevel)
 	{
-	case LOG_LEVEL::LOG_TRACE:
-		return "trace";
 	case LOG_LEVEL::LOG_DEBUG:
 		return "debug";
 	case LOG_LEVEL::LOG_INFO:
@@ -184,6 +183,10 @@ std::string LogManager::LogFilePath(LOG_LEVEL iLevel) const
 int32_t LogManager::WriteLog(LOG_LEVEL iLevel, const char* pText, size_t iLength,
     LogServerSession* pSession)
 {
+	if (iLevel >= LOG_DEBUG && iLevel < LOG_LEVEL_COUNT && !::OI::Log::LogOutput::GetInstance().Enabled(iLevel))
+	{
+		return OI_OK;
+	}
 	::OI::Thread::MutexGuard stLock(m_stBacklogLocker);
 	const std::string sTitle = GetLogTitle();
 	if (iLevel < 0 || iLevel >= LOG_LEVEL_COUNT || (!pText && iLength > 0) ||

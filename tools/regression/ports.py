@@ -37,7 +37,7 @@ def apply_port_offset(offset):
 def preflight_ports(case):
     if case in ("web", "web-stop"):
         return
-    scene_ports = {"web-coro": (IPC_PORT, REDIS_SERVER_PORT, REDIS_PORT),
+    scene_ports = {"log-output": (LOGD_PORT,), "web-coro": (IPC_PORT, REDIS_SERVER_PORT, REDIS_PORT),
                    "hold-blocking": (LOGD_PORT, IPC_PORT), "hold-timer": (LOGD_PORT,),
                    "hold-redis": (LOGD_PORT, REDIS_SERVER_PORT, REDIS_PORT)}
     def probe_port(port, kind):
@@ -55,5 +55,5 @@ def preflight_ports(case):
         probe_port(port, socket.SOCK_STREAM)
     if case in ("local", "multi", "registry-static"):
         probe_port(UDP_PORT, socket.SOCK_STREAM)
-    if case not in ("hold-timer", "hold-redis", "web-coro"):
+    if case not in ("hold-timer", "hold-redis", "web-coro", "log-output"):
         probe_port(UDP_PORT, socket.SOCK_DGRAM)

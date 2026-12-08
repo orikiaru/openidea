@@ -18,6 +18,8 @@ class TestLog
 	std::chrono::steady_clock::time_point m_stStart;
 
   public:
+	static int32_t WriteLevelSample();
+	static int32_t CheckLocalBackpressure();
 	void Load();
 	void Start();
 	OI::Coro::Task Run();

@@ -5,13 +5,128 @@
 #include "test_board.h"
 #include <cstdio>
 #include <cstdlib>
+#include <iomanip>
+#include <stdexcept>
 #include <string>
 #include <vector>
+
+static_assert(LOG_TRACE == LOG_DEBUG);
+
+namespace
+{
+struct StreamValue
+{
+	int& iFormats;
+};
+
+std::ostream& operator<<(std::ostream& stOutput, const StreamValue& stValue)
+{
+	++stValue.iFormats;
+	return stOutput << "custom";
+}
+
+std::ostream& ThrowDuringLog(std::ostream&)
+{
+	throw std::runtime_error("test log insertion failed");
+}
+}
 
 TestLog::TestLog()
     : m_bEnabled(false), m_iTaskCount(8), m_iLineBytes(64 * 1024), m_iTargetBytes(1024LL * 1024 * 1024),
       m_iDrainSeconds(15), m_iSent(0)
 {
+}
+
+int32_t TestLog::CheckLocalBackpressure()
+{
+	const std::string sBlock(2 * 1024 * 1024, 'X');
+	const int32_t iFirst = LOG_WARNING("test-log-first %s", sBlock.c_str());
+	const int32_t iSecond = LOG_WARNING("test-log-second " << sBlock);
+	const int32_t iFiltered = LOG_INFO("test-log-filtered %s", sBlock.c_str());
+	std::printf("log pressure first=%d second=%d filtered=%d\n", iFirst, iSecond, iFiltered);
+	std::fflush(stdout);
+	if (iFirst != OI_OK || iSecond != OI_ERR_BUSY || iFiltered != OI_OK)
+	{
+		return OI_ERR_FAIL;
+	}
+	return OI_OK;
+}
+
+int32_t TestLog::WriteLevelSample()
+{
+	std::string sMode = "remote";
+	OI::Base::Config::GlobalConfig().GetAs("Log.mode", sMode);
+	if (sMode == "remote" && LOG_WARNING("test-log-before-init") != OI_ERR_CONNECT)
+	{
+		return OI_ERR_FAIL;
+	}
+	const int32_t iInit = OI::Log::Init();
+	if (iInit != OI_OK)
+	{
+		return iInit;
+	}
+	if (sMode == "remote")
+	{
+		OI::Log::InitLocal([](LOG_LEVEL, const char*, size_t) -> int32_t
+		{
+			return OI_ERR_BUSY;
+		});
+		const int32_t iOverride = LOG_WARNING("test-log-override");
+		OI::Log::InitLocal(nullptr);
+		if (iOverride != OI_ERR_BUSY || LOG_WARNING("test-log-restored") != OI_OK)
+		{
+			return OI_ERR_FAIL;
+		}
+	}
+	for (int iIndex = LOG_DEBUG; iIndex < LOG_LEVEL_COUNT; ++iIndex)
+	{
+		const int32_t iCode = OI::Log::Log(static_cast<LOG_LEVEL>(iIndex), "test-log-level %d", iIndex);
+		if (iCode != OI_OK)
+		{
+			return iCode;
+		}
+	}
+	const int32_t iAlias = LOG_TRACE("test-log-level alias");
+	const std::string sRaw = "test-log-level raw-info\n";
+	const int32_t iRaw = OI::Log::LogClient::GetInstance().SendLog(LOG_INFO, sRaw.data(), sRaw.size());
+	if (iAlias != OI_OK || iRaw != OI_OK)
+	{
+		return OI_ERR_FAIL;
+	}
+	int iFormats = 0;
+	LOG_DEBUG("test-log-stream debug " << StreamValue{iFormats});
+	std::ostringstream stSource;
+	stSource << "source-" << 23;
+	const auto iStream = LOG_WARNING("test-log-stream " << std::hex << std::setfill('0') << std::setw(4) << 42 << "/"
+	                                                    << stSource << "/" << StreamValue{iFormats} << std::endl);
+	const char* pLiteral = "test-log-percent 100% %% %s";
+	const auto iLiteral = LOG_WARNING(pLiteral);
+	std::ostringstream stMessage;
+	stMessage << "test-log-source " << 17;
+	const auto iMessage = LOG_WARNING(stMessage);
+	const auto iFormatted = LOG_WARNING("test-log-printf %s %d %%", "value", 17);
+	if (iStream != OI_OK || iLiteral != OI_OK || iMessage != OI_OK || iFormatted != OI_OK)
+	{
+		return OI_ERR_FAIL;
+	}
+	LOG_ERROR("test-log-bytes " << std::string_view("a\0b", 3));
+	try
+	{
+		LOG_ERROR("test-log-abandoned" << ThrowDuringLog);
+	}
+	catch (const std::runtime_error&)
+	{
+	}
+	std::printf("log stream formats=%d\n", iFormats);
+	const std::string sBarrier(8192, 'B');
+	const int32_t iBarrier = LOG_ERROR("test-log-barrier %s", sBarrier.c_str());
+	if (iBarrier != OI_OK)
+	{
+		return iBarrier;
+	}
+	std::puts("log level sample accepted");
+	std::fflush(stdout);
+	return OI_OK;
 }
 
 void TestLog::Load()

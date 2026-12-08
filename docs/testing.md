@@ -67,7 +67,8 @@ Redis 迟到回包检查保留客户端 2 秒截止时间及上游 3 秒 BLPOP�
 
 - Windows 原生 MSVC x64 Release、Linux WSL GCC 13，各运行多线程 MT 和单线程 ST，共四组。
 - ST/MT 只切换 ipcclient、ipcserver；logd 固定多线程，redisserver/registry 按各自配置单线程。
-- `all` 包含 27 项：echo、reset、registry、rpc-ingress、tcp-error-rearm、tcp-close-reclaim、log-rotation、log、log-backpressure、log-contract、disk-full、redis、redis-limit、redis-shutdown、redis-queue-timeout、redis-silent-upstream、redis-backpressure-bytes、redis-backpressure-count、redis-fairness、hold、multi、local、udp、rpc-admission-count、rpc-admission-bytes、web、web-coro。`local` 使用静态实例配置，`multi` 使用动态注册。数据库场景需另传 `--mysqld`。
+- `log-output` 检查 debug、info、warning、error 四档过滤，以及无需 logd 的进程内单文件输出；远程协议兼容旧 wire 级别 0 和 1，均按 debug 落盘。单参数覆盖原样百分号、字符串、已有字符串流和自定义类型；多参数覆盖 printf 格式化。流式覆盖操纵符、自定义类型、已有字符串流、过滤时自定义插入调用次数、换行、嵌入 NUL 和插入异常不输出半行；真实 FIFO 背压和 `/dev/full` 磁盘故障检查仅在 Linux 执行。
+- `all` 包含 28 项：echo、reset、registry、rpc-ingress、tcp-error-rearm、tcp-close-reclaim、log-rotation、log、log-output、log-backpressure、log-contract、disk-full、redis、redis-limit、redis-shutdown、redis-queue-timeout、redis-silent-upstream、redis-backpressure-bytes、redis-backpressure-count、redis-fairness、hold、multi、local、udp、rpc-admission-count、rpc-admission-bytes、web、web-coro。`local` 使用静态实例配置，`multi` 使用动态注册。数据库场景需另传 `--mysqld`。
 - Linux 全量默认运行纯协程 ASan/UBSan 探针；定向矩阵可用 `--asan` 显式运行，探针和其编译到的头文件受插桩，已有静态库不因此重编。探针核对具名值捕获在创建作用域结束及挂起后保持有效，异常完成后调用方观察异常、执行一次且最后引用释放一次。Linux 可额外运行 clock-forward、clock-back；校时故障只影响测试子进程，绝不调整宿主机时钟。
 - 必须全部返回 0；不能用删除断言、扩大超时、提高容量或重试掩盖失败。偶发失败保留日志，记录复测结果及根因是否确认。 Windows 单线程 admission 的一次旧产物崩溃及证据边界见 [故障记录](windows-st-admission-20261121.md)。
 - 本次源码正在变化时不要声称覆盖了最新版本；核对结果目录的 environment.json、Git HEAD、diff 摘要后再报告。

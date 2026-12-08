@@ -13,6 +13,7 @@ from .. import ports
 from ..config import replace, set_test_flags
 from ..probes import CAP, bytes_on_disk, disk_failure
 from ..procs import REPO, test_hook_enabled
+from ..test_log_output import run_log_output
 from . import Case
 
 
@@ -121,7 +122,7 @@ class LogCase(Case):
     def prepare_directory(self, ctx):
         if ctx.name == "disk-full" and not WINDOWS:
             date = datetime.datetime.now().strftime("%Y-%m-%d")
-            for level in ("trace", "debug", "info", "warning", "error"):
+            for level in ("debug", "info", "warning", "error"):
                 (ctx.logs / f"{level}_{date}.log.txt").symlink_to("/dev/full")
 
     @staticmethod
@@ -236,7 +237,7 @@ int gettimeofday(struct timeval *tv, void *tz)
             assert all(path.is_file() for path in logs.iterdir()), list(logs.iterdir())
             assert {path.name for path in logs.iterdir()} == {
                 "%s_2024-01-%02d.log.txt" % (level, day)
-                for level in ("trace", "debug", "info", "warning", "error") for day in (1, 2, 3)
+                for level in ("debug", "info", "warning", "error") for day in (1, 2, 3)
             }, list(logs.iterdir())
             for day, phases in ((1, (3,)), (2, (0,)), (3, (1, 2))):
                 path = logs / ("info_2024-01-%02d.log.txt" % day)
@@ -358,12 +359,13 @@ int gettimeofday(struct timeval *tv, void *tz)
                     ctx.stop(gate_logd)
                     gate_logd.wait(timeout=10)
                     assert gate_logd.returncode == 0, gate_path.read_text(encoding="utf-8", errors="replace")
-                    trace = (gate_root / "trace_2024-01-02.log.txt").read_text(encoding="utf-8", errors="replace")
-                    assert "LogServer::OnAddSession" in trace, trace
+                    debug = (gate_root / "debug_2024-01-02.log.txt").read_text(encoding="utf-8", errors="replace")
+                    assert "LogServer::OnAddSession" in debug, debug
                     print("log rotation blocked open poll responsive persisted PASS", flush=True)
         return False
 
 CASES = (
+    Case("log-output", "log", standalone=run_log_output),
     LogCase("log-rotation", "log"),
     LogCase("log", "log"),
     LogCase("log-backpressure", "log"),

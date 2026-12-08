@@ -19,7 +19,8 @@ enum
 inline void AppendLogFrame(::OI::Base::Bytes& stOutput, int iLevel, const char* pText, size_t iTextLength)
 {
 	::OI::RpcData::LogRecord stRecord;
-	stRecord.iLevel = iLevel;
+	// 日志协议保留原编号 1..4；旧发送端还可能用 0 表示 TRACE。
+	stRecord.iLevel = iLevel + 1;
 	if (iTextLength > 0 && pText)
 	{
 		stRecord.sText.assign(pText, iTextLength);

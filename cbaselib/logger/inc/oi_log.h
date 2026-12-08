@@ -1,7 +1,10 @@
 #pragma once
 
 #include <stddef.h>
+#include <sstream>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 #include "oi_header.h"
 #define _CHECK_LOG_FORMAT_
 #ifdef _CHECK_LOG_FORMAT_
@@ -38,19 +41,63 @@ class DiagnosticText
 	bool m_bTruncated = false;
 };
 
-// 按配置初始化日志客户端。返回框架错误码。
+// 按配置启用本地文件或远程日志客户端。
 int32_t Init();
-// 日志服自己用：不连日志服，整行日志交给 sink 写本地。传 NULL 摘掉，之后只打 stdout。
+// logd 用此入口接收整行日志。摘掉回调后，有已初始化的远程客户端就恢复远发，否则只打 stdout。
 typedef int32_t (*LocalSink)(LOG_LEVEL iLevel, const char* pText, size_t iLength);
 void InitLocal(LocalSink fnSink);
-// 按级别格式化一条日志。返回框架错误码。
+// 日志宏在一次调用内拼完整行，Log 只在表达式结束后读取缓冲。
+class LogStream
+{
+	std::ostringstream m_stBuffer;
+
+  public:
+	template <typename T>
+	LogStream& operator<<(T&& stValue)
+	{
+		if constexpr (std::is_same_v<std::remove_cvref_t<T>, std::ostringstream>)
+		{
+			m_stBuffer << stValue.view();
+		}
+		else
+		{
+			m_stBuffer << std::forward<T>(stValue);
+		}
+		return *this;
+	}
+	LogStream& operator<<(std::ostream& (*fnManipulator)(std::ostream&))
+	{
+		fnManipulator(m_stBuffer);
+		return *this;
+	}
+	const std::ostringstream& Buffer() const noexcept
+	{
+		return m_stBuffer;
+	}
+};
+bool IsEnabled(LOG_LEVEL iLevel) noexcept;
+int32_t Log(LOG_LEVEL iLevel, const LogStream& stStream);
+// 低于 min_level 时直接返回 OI_OK。文件模式成功表示已入队，队列满返回 OI_ERR_BUSY。
 int32_t Log(LOG_LEVEL iLevel, const char* pFormat, ...) __attribute__((format(printf, 2, 3)));
 }
 }
 
 #define LOG_WRAPPER(lv, ...) ::OI::Log::Log(lv, __VA_ARGS__)
-#define LOG_TRACE(...) ::OI::Log::Log(LOG_LEVEL::LOG_TRACE, __VA_ARGS__)
-#define LOG_DEBUG(...) ::OI::Log::Log(LOG_LEVEL::LOG_DEBUG, __VA_ARGS__)
-#define LOG_INFO(...) ::OI::Log::Log(LOG_LEVEL::LOG_INFO, __VA_ARGS__)
-#define LOG_WARNING(...) ::OI::Log::Log(LOG_LEVEL::LOG_WARNING, __VA_ARGS__)
-#define LOG_ERROR(...) ::OI::Log::Log(LOG_LEVEL::LOG_ERROR, __VA_ARGS__)
+#define OI_LOG_LINE(lv, expr) (::OI::Log::IsEnabled(lv) ? ::OI::Log::Log(lv, ::OI::Log::LogStream{} << expr) : OI_OK)
+#define OI_LOG_FIRST(name, ...) name
+#if defined(_MSC_VER) && defined(_MSVC_TRADITIONAL) && _MSVC_TRADITIONAL
+// 传统 MSVC 不支持 __VA_OPT__。只取首个格式化实参判空，其余实参原样传给 Log。
+#define OI_LOG_THIRD(a, b, name, ...) name
+#define OI_LOG_PICK(args) OI_LOG_THIRD args
+#define OI_LOG_CHOICES(...) (unused, ##__VA_ARGS__, LOG_WRAPPER, OI_LOG_LINE)
+#define OI_LOG_HAS_VALUE(value) OI_LOG_PICK(OI_LOG_CHOICES(value))
+#define OI_LOG_SELECT(lv, first, ...) OI_LOG_HAS_VALUE(OI_LOG_FIRST(__VA_ARGS__, ))
+#else
+#define OI_LOG_SELECT(lv, first, ...) OI_LOG_FIRST(__VA_OPT__(LOG_WRAPPER, ) OI_LOG_LINE)
+#endif
+#define OI_LOG_DISPATCH(args) OI_LOG_SELECT args args
+#define LOG_TRACE(...) OI_LOG_DISPATCH((LOG_LEVEL::LOG_TRACE, __VA_ARGS__))
+#define LOG_DEBUG(...) OI_LOG_DISPATCH((LOG_LEVEL::LOG_DEBUG, __VA_ARGS__))
+#define LOG_INFO(...) OI_LOG_DISPATCH((LOG_LEVEL::LOG_INFO, __VA_ARGS__))
+#define LOG_WARNING(...) OI_LOG_DISPATCH((LOG_LEVEL::LOG_WARNING, __VA_ARGS__))
+#define LOG_ERROR(...) OI_LOG_DISPATCH((LOG_LEVEL::LOG_ERROR, __VA_ARGS__))

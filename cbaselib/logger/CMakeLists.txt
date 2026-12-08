@@ -9,6 +9,7 @@ set(LIBSRC
 	src/oi_log_client.cpp
 	src/oi_log_client_session.cpp
 	src/oi_log.cpp
+	src/oi_log_output.cpp
 	)
 
 add_library(${LIBRARY} STATIC ${LIBSRC})

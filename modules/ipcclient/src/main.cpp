@@ -11,6 +11,7 @@
 #include "oi_base.h"
 #include "ipcclient.h"
 #include "test_hold.h"
+#include "test_log.h"
 #include "test_connect.h"
 #include "oi_rpc_session_manager.h"
 #include "oi_timer_manager.h"
@@ -236,6 +237,14 @@ int main(int iArgumentCount, char* vArguments[])
 	{
 		std::fprintf(stderr, "ipcclient framework ready\n");
 		std::fflush(stderr);
+	}
+	if (iArgumentCount == 2 && std::strcmp(vArguments[1], "--test-log-output") == 0)
+	{
+		return ::OI::Base::RunFramework(TestLog::WriteLevelSample);
+	}
+	if (iArgumentCount == 2 && std::strcmp(vArguments[1], "--test-log-backpressure") == 0)
+	{
+		return ::OI::Base::RunFramework(TestLog::CheckLocalBackpressure);
 	}
 	if (iArgumentCount == 2 && std::strcmp(vArguments[1], "--tcp-session-shutdown") == 0)
 	{

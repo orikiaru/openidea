@@ -52,10 +52,10 @@ static const int64_t RPC_REQ_MASK = 0x8000000000000000L; //最高位用来标记
 
 enum LOG_LEVEL
 {
-	LOG_TRACE,
 	LOG_DEBUG,
 	LOG_INFO,
 	LOG_WARNING,
 	LOG_ERROR,
 	LOG_LEVEL_COUNT,
+	LOG_TRACE = LOG_DEBUG, // 兼容旧调用，使用 DEBUG 的过滤与输出。
 };

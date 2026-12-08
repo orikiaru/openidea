@@ -3,6 +3,7 @@
 #include <cstring>
 #include <exception>
 #include "oi_config.h"
+#include "oi_log_output.h"
 #include "oi_thread.h"
 #include "oi_framework_timer.h"
 #include "oi_poll.h"
@@ -66,11 +67,17 @@ int32_t StartFramework(const char* pConfigPath)
 		fflush(stderr);
 		return iCode;
 	}
+	iCode = ::OI::Log::LogOutput::GetInstance().Configure();
+	if (iCode != OI_OK)
+	{
+		return iCode;
+	}
 	iCode = ::OI::Thread::ThreadPool::GetInstance().Init();
 	if (iCode != OI_OK)
 	{
 		fprintf(stderr, "framework init failed: thread pool; see [ThreadPool] threadcount in %s code=%d\n", pConfigPath, iCode);
 		fflush(stderr);
+		::OI::Log::LogOutput::GetInstance().Stop();
 		return iCode;
 	}
 	iCode = ::OI::Timer::BaseTimerManager::GetInstance().Init();
@@ -78,6 +85,7 @@ int32_t StartFramework(const char* pConfigPath)
 	{
 		fprintf(stderr, "framework init failed: timer manager; see [Timer] in %s code=%d\n", pConfigPath, iCode);
 		fflush(stderr);
+		::OI::Log::LogOutput::GetInstance().Stop();
 		return iCode;
 	}
 	iCode = ::OI::Net::Poll::GetInstance().Init();
@@ -85,6 +93,7 @@ int32_t StartFramework(const char* pConfigPath)
 	{
 		fprintf(stderr, "framework init failed: poll in %s code=%d\n", pConfigPath, iCode);
 		fflush(stderr);
+		::OI::Log::LogOutput::GetInstance().Stop();
 		return iCode;
 	}
 	return OI_OK;
@@ -94,6 +103,7 @@ void StopFramework()
 {
 	::OI::Net::Poll::GetInstance().StopAndJoin();
 	::OI::Timer::FrameworkTimer::ReleasePendingAfterJoin();
+	::OI::Log::LogOutput::GetInstance().Stop();
 }
 
 int RunFramework()
@@ -101,7 +111,9 @@ int RunFramework()
 	SingletonUpdates::Instance().Start();
 	::OI::Thread::ThreadPool::GetInstance().StartWork();
 	::OI::Timer::FrameworkTimer::ReleasePendingAfterJoin();
-	return ::OI::Thread::ThreadPool::GetInstance().ExitCode();
+	const int32_t iWork = ::OI::Thread::ThreadPool::GetInstance().ExitCode();
+	const int32_t iLog = ::OI::Log::LogOutput::GetInstance().Stop();
+	return iWork == OI_OK ? iLog : iWork;
 }
 
 int RunFramework(const std::function<int32_t()>& fnInit)
