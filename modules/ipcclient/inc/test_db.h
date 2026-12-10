@@ -22,6 +22,8 @@ class TestDb
 	OI::Coro::TaskResult<int32_t> CheckQueryOperators(OI::Db::Client& stMysql, OI::Db::Client& stSmall, const std::string& sTable, const std::vector<OI::RpcData::DbSample>& vSeed);
 	OI::Coro::TaskResult<int32_t> CheckQueryFailures(OI::Db::Client& stMysql, const std::string& sTable, const std::vector<OI::RpcData::DbSample>& vSeed);
 	OI::Coro::TaskResult<int32_t> CheckQueryRelations(OI::Db::Client& stMysql, OI::Db::Client& stSmall, const std::string& sTable, const std::string& sPeers);
+	OI::Coro::TaskResult<int32_t> CheckExplicitTransaction(OI::Db::Client& stMysql, OI::Db::Client& stObserver, const std::string& sTable);
+	OI::Coro::TaskResult<int32_t> CheckSqlExport(OI::Db::Client& stMysql, const std::string& sTable);
 	OI::Coro::TaskResult<int32_t> CheckQueryWrites(OI::Db::Client& stMysql, OI::Db::Client& stOther, const std::shared_ptr<OI::Db::Driver>& pDriver, const std::string& sTable);
 	OI::Coro::TaskResult<int32_t> CheckQueryDeadlock(OI::Db::Client& stMysql, OI::Db::Client& stOther, const std::shared_ptr<OI::Db::Driver>& pDriver, const std::string& sTable);
 	OI::Coro::TaskResult<int32_t> CheckDefaultTable(OI::Db::Client& stMysql, const std::string& sExplicitTable);

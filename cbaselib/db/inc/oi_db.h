@@ -201,7 +201,17 @@ struct Row
 	}
 };
 
-struct BoundSql;
+struct BoundSql
+{
+	std::string sSql;
+	std::vector<Parameter> vParameters;
+	std::optional<uint64_t> stExpectedAffected = std::nullopt;
+	// 用于人工核验，包含实际参数值。复制到一个独立 MySQL 会话中执行。
+	[[nodiscard]] std::string ToMySqlScript() const;
+
+  private:
+	static std::string MySqlLiteral(std::string_view sBytes, bool bBinary);
+};
 class Driver;
 
 class Batch
@@ -280,12 +290,23 @@ struct Result
 template <typename C>
 class TableQuery;
 
+class Transaction;
+
 class Client
 {
+	friend class Transaction;
 	template <typename C>
 	friend class TableQuery;
 	struct State;
+	struct TransactionState;
 	std::shared_ptr<State> m_pState;
+	std::weak_ptr<TransactionState> m_pTransaction;
+	explicit Client(const std::shared_ptr<TransactionState>& pTransaction)
+	    : m_pTransaction(pTransaction)
+	{
+	}
+	bool SameContext(const Client& stOther) const noexcept;
+	bool HasTransactionContext() const noexcept;
 
 	template <typename C, typename F, typename... M>
 	OI::Coro::TaskResult<int32_t> WriteTable(const std::string& sTable, const C& stRow, Result* pResult, Error& stError, F fnBuild, M... pMembers) const;
@@ -311,6 +332,7 @@ class Client
 	// A rejected Close leaves the client closed; retry Close to release idle connections.
 	// Without Close, destruction may fall back to synchronous connection cleanup.
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Close() const;
+	[[nodiscard]] OI::Coro::TaskResult<int32_t> BeginTransaction(OI::Db::Transaction& stTransaction, Error& stError) const;
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Call(std::string sSql, std::vector<Parameter> vParameters, Result& stResult, Error& stError) const;
 	template <typename C>
 	[[nodiscard]] TableQuery<C> Set(std::string sTable = C::DbTableName()) const;
@@ -435,6 +457,31 @@ class Client
 	// The caller must not submit DDL, transaction control, stored procedures, or
 	// statements with implicit commits. MySQL cannot roll those effects back.
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Transaction(Batch stBatch, std::vector<Result>& vResults, Error& stError) const;
+};
+
+// Owns one pool connection from BEGIN until commit, rollback or destruction.
+// Queries copied from Context() borrow the transaction. They cannot reopen it.
+class Transaction
+{
+	friend class Client;
+	std::shared_ptr<Client::TransactionState> m_pOwner;
+
+  public:
+	Transaction() = default;
+	Transaction(const Transaction&) = delete;
+	Transaction& operator=(const Transaction&) = delete;
+	~Transaction();
+	Client Context() const noexcept
+	{
+		return Client(m_pOwner);
+	}
+	template <typename C>
+	[[nodiscard]] TableQuery<C> Set(std::string sTable = C::DbTableName()) const
+	{
+		return Context().Set<C>(std::move(sTable));
+	}
+	[[nodiscard]] OI::Coro::TaskResult<int32_t> Commit(Error& stError);
+	[[nodiscard]] OI::Coro::TaskResult<int32_t> Rollback(Error& stError);
 };
 }
 

@@ -368,6 +368,11 @@ int32_t Client::ReadByKey(const Result& stResult, C& stRow)
 template <typename C>
 OI::Coro::TaskResult<int32_t> Client::CreateTable(const std::string& sTable, Error& stError) const
 {
+	// MySQL DDL implicitly commits an active transaction.
+	if (!m_pState)
+	{
+		return BuildStatus(OI_ERR_INVALID_ARGUMENT, stError);
+	}
 	BoundSql stBoundSql;
 	const int32_t iCode = BuildCreateTable<C>(sTable, stBoundSql);
 	if (iCode != OI_OK)

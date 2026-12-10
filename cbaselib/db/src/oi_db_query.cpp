@@ -1,8 +1,95 @@
 #include "oi_db_query.h"
+#include <charconv>
+#include <cmath>
 #include <iterator>
+#include <limits>
 
 namespace OI::Db
 {
+std::string BoundSql::MySqlLiteral(std::string_view sBytes, bool bBinary)
+{
+	const bool bReadable = !bBinary && std::all_of(sBytes.begin(), sBytes.end(), [](unsigned char iByte)
+	{
+		return iByte >= 32 && iByte < 127 && iByte != '\\';
+	});
+	if (bReadable)
+	{
+		std::string sLiteral = "_utf8mb4'";
+		for (const char iByte : sBytes)
+		{
+			sLiteral += iByte;
+			if (iByte == '\'')
+			{
+				sLiteral += '\'';
+			}
+		}
+		return sLiteral + "'";
+	}
+	constexpr char vHex[] = "0123456789ABCDEF";
+	std::string sLiteral = bBinary ? "X'" : "CONVERT(X'";
+	for (const unsigned char iByte : sBytes)
+	{
+		sLiteral += vHex[iByte >> 4];
+		sLiteral += vHex[iByte & 15];
+	}
+	sLiteral += bBinary ? "'" : "' USING utf8mb4)";
+	return sLiteral;
+}
+
+std::string BoundSql::ToMySqlScript() const
+{
+	if (sSql.empty())
+	{
+		return {};
+	}
+	std::string sScript = "SET @oi_sql = " + MySqlLiteral(sSql, false) + ";\nPREPARE oi_check FROM @oi_sql;\n";
+	std::string sUsing;
+	for (size_t iIndex = 0; iIndex < vParameters.size(); ++iIndex)
+	{
+		const auto& stValue = vParameters[iIndex];
+		const auto sName = "@oi_p" + std::to_string(iIndex);
+		std::string sValue;
+		switch (stValue.iType)
+		{
+		case ParameterType::Null:
+			sValue = "NULL";
+			break;
+		case ParameterType::Boolean:
+		case ParameterType::Signed:
+			sValue = "CAST(" + std::to_string(stValue.iSigned) + " AS SIGNED)";
+			break;
+		case ParameterType::Unsigned:
+			sValue = "CAST(" + std::to_string(stValue.iUnsigned) + " AS UNSIGNED)";
+			break;
+		case ParameterType::Real:
+		{
+			if (!std::isfinite(stValue.dReal))
+			{
+				return {};
+			}
+			char vBuffer[64];
+			const auto stNumber = std::to_chars(vBuffer, vBuffer + sizeof(vBuffer), stValue.dReal, std::chars_format::scientific, std::numeric_limits<double>::max_digits10);
+			if (stNumber.ec != std::errc{})
+			{
+				return {};
+			}
+			sValue.assign(vBuffer, stNumber.ptr);
+			break;
+		}
+		case ParameterType::Text:
+		case ParameterType::Binary:
+			sValue = MySqlLiteral(stValue.sBytes, stValue.iType == ParameterType::Binary);
+			break;
+		default:
+			return {};
+		}
+		sScript += "SET " + sName + " = " + sValue + ";\n";
+		sUsing += iIndex == 0 ? " USING " : ", ";
+		sUsing += sName;
+	}
+	return sScript + "EXECUTE oi_check" + sUsing + ";\nDEALLOCATE PREPARE oi_check;\n";
+}
+
 QueryPlan::QueryPlan(std::string sTable)
     : m_sTable(std::move(sTable)), m_bValid(ValidTableName(m_sTable))
 {
@@ -93,12 +180,18 @@ void QueryPlan::Offset(int32_t iCount)
 
 BoundSql QueryPlan::ReadSql(const std::string& sColumns, bool bOrdered) const
 {
+	return ReadFrom(sColumns, {QuoteName(m_sTable), {}}, bOrdered);
+}
+
+BoundSql QueryPlan::ReadFrom(const std::string& sColumns, BoundSql stSource, bool bOrdered) const
+{
 	if (!m_bValid || sColumns.empty())
 	{
 		return {};
 	}
 	BoundSql stSql;
-	std::string sSource = QuoteName(m_sTable);
+	stSql.vParameters = std::move(stSource.vParameters);
+	std::string sSource = std::move(stSource.sSql);
 	for (size_t iIndex = 0; iIndex <= m_vPages.size(); ++iIndex)
 	{
 		const bool bLast = iIndex == m_vPages.size();

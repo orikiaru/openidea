@@ -29,6 +29,54 @@ inline std::string QuoteName(const std::string& sName)
 	return "`" + sName + "`";
 }
 
+enum class JoinSide
+{
+	Left,
+	Right
+};
+enum class JoinProjection
+{
+	Both,
+	Left,
+	Right
+};
+
+class QueryPlan
+{
+	template <typename C>
+	friend class TableQuery;
+	template <typename, typename, bool, JoinProjection>
+	friend class JoinedQuery;
+
+	struct Step
+	{
+		BoundSql stFilter;
+		std::string sOrder;
+		uint64_t iOffset = 0;
+		std::optional<uint64_t> stLimit;
+		bool Paged() const noexcept
+		{
+			return iOffset != 0 || stLimit.has_value();
+		}
+	};
+
+	std::string m_sTable;
+	std::vector<Step> m_vPages;
+	Step m_stStep;
+	bool m_bValid;
+	explicit QueryPlan(std::string sTable);
+	Step& AfterPage();
+	void Filter(std::string sCondition, std::vector<Parameter> vParameters);
+	void Sort(const char* pColumn, bool bDescending, bool bAppend);
+	void Limit(int32_t iCount);
+	void Offset(int32_t iCount);
+	BoundSql ReadSql(const std::string& sColumns, bool bOrdered = true) const;
+	BoundSql ReadFrom(const std::string& sColumns, BoundSql stSource, bool bOrdered) const;
+	BoundSql WriteSql(const Picked* pAssignments) const;
+	static OI::Coro::TaskResult<int32_t> Invalid(Error& stError);
+	static OI::Coro::TaskResult<int32_t> Write(Client stClient, BoundSql stSql, uint64_t& iAffected, Error& stError);
+};
+
 template <typename C, typename... M>
 class JoinColumns
 {
@@ -40,6 +88,7 @@ class JoinColumns
 	std::tuple<M C::*...> m_stMembers;
 	std::vector<Column> m_vColumns;
 	std::string m_sColumns;
+	std::string m_sNames;
 	bool Add(const char* pSide, const Field<C>* pField)
 	{
 		if (!pField)
@@ -57,8 +106,10 @@ class JoinColumns
 		if (!m_sColumns.empty())
 		{
 			m_sColumns += ",";
+			m_sNames += ",";
 		}
 		m_sColumns += std::string(pSide) + "." + QuoteName(pField->pColumn) + " AS " + sAlias;
+		m_sNames += sAlias;
 		m_vColumns.push_back({pField, std::move(sAlias)});
 		return true;
 	}
@@ -100,6 +151,10 @@ class JoinColumns
 	{
 		return m_sColumns;
 	}
+	const std::string& Names() const
+	{
+		return m_sNames;
+	}
 	bool Decode(const Row& stRaw, Value& stValue) const
 	{
 		C stRow{};
@@ -123,34 +178,33 @@ class JoinColumns
 	}
 };
 
-template <typename L, typename R, bool Left>
+template <typename L, typename R, bool Left, JoinProjection Projection = JoinProjection::Both>
 class JoinedQuery
 {
 	template <typename C>
 	friend class TableQuery;
-	template <typename, typename, bool>
+	template <typename, typename, bool, JoinProjection>
 	friend class JoinedQuery;
 	using LeftRow = typename L::RowType;
 	using RightRow = typename R::RowType;
 	using RightValue = typename R::Value;
-	using Output = std::pair<typename L::Value, std::conditional_t<Left, std::optional<RightValue>, RightValue>>;
+	using RightOutput = std::conditional_t<Left, std::optional<RightValue>, RightValue>;
+	using Output = std::conditional_t<Projection == JoinProjection::Both, std::pair<typename L::Value, RightOutput>, std::conditional_t<Projection == JoinProjection::Left, typename L::Value, RightOutput>>;
 	Client m_stClient;
 	BoundSql m_stSource;
 	const char* m_pRightKey;
 	L m_stLeft;
 	R m_stRight;
+	QueryPlan m_stPlan{"oi_join"};
+	std::vector<std::string> m_vSortColumns;
 
 	JoinedQuery(Client stClient, BoundSql stSource, const char* pRightKey, L stLeft = L("l"), R stRight = R("r"))
 	    : m_stClient(std::move(stClient)), m_stSource(std::move(stSource)), m_pRightKey(pRightKey), m_stLeft(std::move(stLeft)), m_stRight(std::move(stRight))
 	{
 	}
 
-	bool Decode(const Row& stRow, Output& stOutput) const
+	bool DecodeRight(const Row& stRow, RightOutput& stValue) const
 	{
-		if (!m_stLeft.Decode(stRow, stOutput.first))
-		{
-			return false;
-		}
 		if constexpr (Left)
 		{
 			const auto it = stRow.mCells.find("oi_match");
@@ -162,32 +216,117 @@ class JoinedQuery
 			{
 				return true;
 			}
-			return m_stRight.Decode(stRow, stOutput.second.emplace());
+			return m_stRight.Decode(stRow, stValue.emplace());
 		}
 		else
 		{
-			return m_stRight.Decode(stRow, stOutput.second);
+			return m_stRight.Decode(stRow, stValue);
 		}
 	}
 
+	bool Decode(const Row& stRow, Output& stOutput) const
+	{
+		if constexpr (Projection == JoinProjection::Left)
+		{
+			return m_stLeft.Decode(stRow, stOutput);
+		}
+		else if constexpr (Projection == JoinProjection::Right)
+		{
+			return DecodeRight(stRow, stOutput);
+		}
+		else
+		{
+			return m_stLeft.Decode(stRow, stOutput.first) && DecodeRight(stRow, stOutput.second);
+		}
+	}
+
+	template <typename C, typename M>
+	JoinedQuery Sort(M C::*pMember, JoinSide iSide, bool bDescending, bool bAppend) const
+	{
+		auto stNext = *this;
+		const char* pColumn = ColumnOf(pMember);
+		if (!pColumn || (iSide == JoinSide::Left && !std::same_as<C, LeftRow>) || (iSide == JoinSide::Right && !std::same_as<C, RightRow>))
+		{
+			stNext.m_stPlan.Sort(nullptr, bDescending, bAppend);
+			return stNext;
+		}
+		std::string sColumn = iSide == JoinSide::Left ? "l." : "r.";
+		sColumn += QuoteName(pColumn);
+		auto it = std::find(stNext.m_vSortColumns.begin(), stNext.m_vSortColumns.end(), sColumn);
+		const auto iIndex = std::distance(stNext.m_vSortColumns.begin(), it);
+		if (it == stNext.m_vSortColumns.end())
+		{
+			stNext.m_vSortColumns.push_back(std::move(sColumn));
+		}
+		auto sAlias = "oi_sort" + std::to_string(iIndex);
+		stNext.m_stPlan.Sort(sAlias.c_str(), bDescending, bAppend);
+		return stNext;
+	}
+
+	template <JoinProjection P, typename A, typename B>
+	auto Project(A stLeft, B stRight) const
+	{
+		JoinedQuery<A, B, Left, P> stNext(m_stClient, m_stSource, m_pRightKey, std::move(stLeft), std::move(stRight));
+		stNext.m_stPlan = m_stPlan;
+		stNext.m_vSortColumns = m_vSortColumns;
+		return stNext;
+	}
+
+  public:
+	[[nodiscard]] BoundSql ToSql() const
+	{
+		if (m_stSource.sSql.empty())
+		{
+			return {};
+		}
+		std::string sColumns;
+		std::string sNames;
+		if constexpr (Projection != JoinProjection::Right)
+		{
+			sColumns = m_stLeft.Columns();
+			sNames = m_stLeft.Names();
+			if (sColumns.empty())
+			{
+				return {};
+			}
+		}
+		if constexpr (Projection != JoinProjection::Left)
+		{
+			if (m_stRight.Columns().empty())
+			{
+				return {};
+			}
+			if (!sColumns.empty())
+			{
+				sColumns += ",";
+				sNames += ",";
+			}
+			sColumns += m_stRight.Columns();
+			sNames += m_stRight.Names();
+			if constexpr (Left)
+			{
+				sColumns += ",r." + QuoteName(m_pRightKey) + " AS oi_match";
+				sNames += ",oi_match";
+			}
+		}
+		for (size_t iIndex = 0; iIndex < m_vSortColumns.size(); ++iIndex)
+		{
+			sColumns += "," + m_vSortColumns[iIndex] + " AS oi_sort" + std::to_string(iIndex);
+		}
+		BoundSql stSource{"(SELECT " + sColumns + m_stSource.sSql + ") AS oi_join", m_stSource.vParameters};
+		return m_stPlan.ReadFrom(sNames, std::move(stSource), true);
+	}
+
+  private:
 	static OI::Coro::TaskResult<int32_t> Read(JoinedQuery stQuery, std::vector<Output>& vOutput, Error& stError)
 	{
-		const auto& sLeft = stQuery.m_stLeft.Columns();
-		const auto& sRight = stQuery.m_stRight.Columns();
-		if (stQuery.m_stSource.sSql.empty() || sLeft.empty() || sRight.empty())
+		auto stSql = stQuery.ToSql();
+		if (stSql.sSql.empty())
 		{
-			stError = {};
-			stError.sStage = "build_statement";
-			co_return OI_ERR_INVALID_ARGUMENT;
+			co_return co_await QueryPlan::Invalid(stError);
 		}
-		std::string sSql = "SELECT " + sLeft + "," + sRight;
-		if constexpr (Left)
-		{
-			sSql += ",r." + QuoteName(stQuery.m_pRightKey) + " AS oi_match";
-		}
-		sSql += stQuery.m_stSource.sSql;
 		Result stResult;
-		const int32_t iCode = co_await stQuery.m_stClient.Call(std::move(sSql), std::move(stQuery.m_stSource.vParameters), stResult, stError);
+		const int32_t iCode = co_await stQuery.m_stClient.Call(std::move(stSql.sSql), std::move(stSql.vParameters), stResult, stError);
 		if (iCode != OI_OK)
 		{
 			co_return iCode;
@@ -196,11 +335,13 @@ class JoinedQuery
 		vDecoded.reserve(stResult.vRows.size());
 		for (const auto& stRow : stResult.vRows)
 		{
-			if (!stQuery.Decode(stRow, vDecoded.emplace_back()))
+			Output stValue{};
+			if (!stQuery.Decode(stRow, stValue))
 			{
 				stError.sStage = "decode_row";
 				co_return OI_ERR_DECODE;
 			}
+			vDecoded.push_back(std::move(stValue));
 		}
 		vOutput = std::move(vDecoded);
 		co_return OI_OK;
@@ -213,12 +354,91 @@ class JoinedQuery
 	{
 		using LeftColumns = JoinColumns<LeftRow, A...>;
 		using RightColumns = JoinColumns<RightRow, B...>;
-		return JoinedQuery<LeftColumns, RightColumns, Left>(m_stClient, m_stSource, m_pRightKey, LeftColumns("l", stLeft), RightColumns("r", stRight));
+		return Project<JoinProjection::Both>(LeftColumns("l", stLeft), RightColumns("r", stRight));
 	}
 	template <typename A, typename B>
 	[[nodiscard]] auto Select(A LeftRow::*pLeft, B RightRow::*pRight) const
 	{
 		return Select(std::make_tuple(pLeft), std::make_tuple(pRight));
+	}
+	template <typename... M>
+	[[nodiscard]] auto SelectLeft(M LeftRow::*... pMembers) const
+	{
+		return Project<JoinProjection::Left>(JoinColumns<LeftRow, M...>("l", std::make_tuple(pMembers...)), m_stRight);
+	}
+	template <typename... M>
+	[[nodiscard]] auto SelectRight(M RightRow::*... pMembers) const
+	{
+		return Project<JoinProjection::Right>(m_stLeft, JoinColumns<RightRow, M...>("r", std::make_tuple(pMembers...)));
+	}
+	template <typename C, typename... M>
+	    requires(!std::same_as<LeftRow, RightRow> && (std::same_as<C, LeftRow> || std::same_as<C, RightRow>) && sizeof...(M) > 0)
+	[[nodiscard]] auto Select(M C::*... pMembers) const
+	{
+		if constexpr (std::same_as<C, LeftRow>)
+		{
+			return SelectLeft(pMembers...);
+		}
+		else
+		{
+			return SelectRight(pMembers...);
+		}
+	}
+	template <typename C, typename M>
+	    requires(!std::same_as<LeftRow, RightRow> && (std::same_as<C, LeftRow> || std::same_as<C, RightRow>))
+	[[nodiscard]] JoinedQuery OrderBy(M C::*pMember) const
+	{
+		return OrderBy(pMember, std::same_as<C, LeftRow> ? JoinSide::Left : JoinSide::Right);
+	}
+	template <typename C, typename M>
+	[[nodiscard]] JoinedQuery OrderBy(M C::*pMember, JoinSide iSide) const
+	{
+		return Sort(pMember, iSide, false, false);
+	}
+	template <typename C, typename M>
+	    requires(!std::same_as<LeftRow, RightRow> && (std::same_as<C, LeftRow> || std::same_as<C, RightRow>))
+	[[nodiscard]] JoinedQuery OrderByDescending(M C::*pMember) const
+	{
+		return OrderByDescending(pMember, std::same_as<C, LeftRow> ? JoinSide::Left : JoinSide::Right);
+	}
+	template <typename C, typename M>
+	[[nodiscard]] JoinedQuery OrderByDescending(M C::*pMember, JoinSide iSide) const
+	{
+		return Sort(pMember, iSide, true, false);
+	}
+	template <typename C, typename M>
+	    requires(!std::same_as<LeftRow, RightRow> && (std::same_as<C, LeftRow> || std::same_as<C, RightRow>))
+	[[nodiscard]] JoinedQuery ThenBy(M C::*pMember) const
+	{
+		return ThenBy(pMember, std::same_as<C, LeftRow> ? JoinSide::Left : JoinSide::Right);
+	}
+	template <typename C, typename M>
+	[[nodiscard]] JoinedQuery ThenBy(M C::*pMember, JoinSide iSide) const
+	{
+		return Sort(pMember, iSide, false, true);
+	}
+	template <typename C, typename M>
+	    requires(!std::same_as<LeftRow, RightRow> && (std::same_as<C, LeftRow> || std::same_as<C, RightRow>))
+	[[nodiscard]] JoinedQuery ThenByDescending(M C::*pMember) const
+	{
+		return ThenByDescending(pMember, std::same_as<C, LeftRow> ? JoinSide::Left : JoinSide::Right);
+	}
+	template <typename C, typename M>
+	[[nodiscard]] JoinedQuery ThenByDescending(M C::*pMember, JoinSide iSide) const
+	{
+		return Sort(pMember, iSide, true, true);
+	}
+	[[nodiscard]] JoinedQuery Skip(int32_t iCount) const
+	{
+		auto stNext = *this;
+		stNext.m_stPlan.Offset(iCount);
+		return stNext;
+	}
+	[[nodiscard]] JoinedQuery Take(int32_t iCount) const
+	{
+		auto stNext = *this;
+		stNext.m_stPlan.Limit(iCount);
+		return stNext;
 	}
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> ToList(std::vector<Output>& vOutput, Error& stError) const
 	{
@@ -239,20 +459,28 @@ class GroupQuery
 	    : m_stClient(std::move(stClient)), m_stSource(std::move(stSource)), m_pKey(pKey)
 	{
 	}
-	template <typename V>
-	static OI::Coro::TaskResult<int32_t> Read(GroupQuery stQuery, std::string sAggregate, std::vector<std::pair<K, V>>& vOutput, Error& stError)
+	BoundSql AggregateSql(const std::string& sAggregate) const
 	{
-		const auto* pField = FindField(stQuery.m_pKey);
-		if (!pField || sAggregate.empty() || stQuery.m_stSource.sSql.empty())
+		const auto* pField = FindField(m_pKey);
+		if (!pField || sAggregate.empty() || m_stSource.sSql.empty())
+		{
+			return {};
+		}
+		const auto sKey = "g." + QuoteName(pField->pColumn);
+		return {"SELECT " + sKey + " AS oi_key," + sAggregate + " AS oi_value FROM (" + m_stSource.sSql + ") AS g GROUP BY " + sKey, m_stSource.vParameters};
+	}
+	template <typename V>
+	static OI::Coro::TaskResult<int32_t> Read(Client stClient, K C::*pKey, BoundSql stSql, std::vector<std::pair<K, V>>& vOutput, Error& stError)
+	{
+		if (stSql.sSql.empty())
 		{
 			stError = {};
 			stError.sStage = "build_statement";
 			co_return OI_ERR_INVALID_ARGUMENT;
 		}
-		const auto sKey = "g." + QuoteName(pField->pColumn);
-		auto sSql = "SELECT " + sKey + " AS oi_key," + sAggregate + " AS oi_value FROM (" + stQuery.m_stSource.sSql + ") AS g GROUP BY " + sKey;
+		const auto* pField = FindField(pKey);
 		Result stResult;
-		const int32_t iCode = co_await stQuery.m_stClient.Call(std::move(sSql), std::move(stQuery.m_stSource.vParameters), stResult, stError);
+		const int32_t iCode = co_await stClient.Call(std::move(stSql.sSql), std::move(stSql.vParameters), stResult, stError);
 		if (iCode != OI_OK)
 		{
 			co_return iCode;
@@ -271,7 +499,7 @@ class GroupQuery
 				stError.sStage = "decode_row";
 				co_return OI_ERR_DECODE;
 			}
-			vDecoded.emplace_back(std::move(stRow.*stQuery.m_pKey), stValue);
+			vDecoded.emplace_back(std::move(stRow.*pKey), stValue);
 		}
 		vOutput = std::move(vDecoded);
 		co_return OI_OK;
@@ -280,13 +508,17 @@ class GroupQuery
 	using SumValue = std::conditional_t<std::is_floating_point_v<M>, double, std::conditional_t<std::is_signed_v<M>, int64_t, uint64_t>>;
 
   public:
+	[[nodiscard]] BoundSql ToCountSql() const
+	{
+		return AggregateSql("COUNT(*)");
+	}
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Count(std::vector<std::pair<K, uint64_t>>& vOutput, Error& stError) const
 	{
-		return Read(*this, "COUNT(*)", vOutput, stError);
+		return Read(m_stClient, m_pKey, ToCountSql(), vOutput, stError);
 	}
 	template <typename M>
 	    requires std::is_arithmetic_v<M>
-	[[nodiscard]] OI::Coro::TaskResult<int32_t> Sum(M C::*pMember, std::vector<std::pair<K, SumValue<M>>>& vOutput, Error& stError) const
+	[[nodiscard]] BoundSql ToSumSql(M C::*pMember) const
 	{
 		const char* pColumn = ColumnOf(pMember);
 		std::string sAggregate;
@@ -294,7 +526,13 @@ class GroupQuery
 		{
 			sAggregate = "SUM(g." + QuoteName(pColumn) + ")";
 		}
-		return Read(*this, std::move(sAggregate), vOutput, stError);
+		return AggregateSql(sAggregate);
+	}
+	template <typename M>
+	    requires std::is_arithmetic_v<M>
+	[[nodiscard]] OI::Coro::TaskResult<int32_t> Sum(M C::*pMember, std::vector<std::pair<K, SumValue<M>>>& vOutput, Error& stError) const
+	{
+		return Read(m_stClient, m_pKey, ToSumSql(pMember), vOutput, stError);
 	}
 };
 }

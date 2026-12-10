@@ -337,155 +337,105 @@ struct Client::State
 		return OI_OK;
 	}
 
-	int32_t Run(std::span<const BoundSql> vStatements, bool bTransaction, std::vector<Result>& vResults, Error& stError)
+	int32_t Acquire(std::unique_ptr<Connection>& pConnection, Error& stError)
 	{
-		stError = {};
-		std::unique_ptr<Connection> pConnection;
 		{
 			OI::Thread::NativeMutexGuard stGuard(stMutex);
-			if (bClosed)
+			if (bClosed || (iCount >= iLimit && vIdle.empty()))
 			{
 				stError.sStage = "pool";
-				stError.sMessage = "connection pool closed";
-				return OI_ERR_CONNECT;
+				stError.sMessage = bClosed ? "connection pool closed" : "connection pool full";
+				return bClosed ? OI_ERR_CONNECT : OI_ERR_BUSY;
 			}
 			if (!vIdle.empty())
 			{
 				pConnection = std::move(vIdle.back());
 				vIdle.pop_back();
+				return OI_OK;
 			}
-			else if (iCount < iLimit && pDriver)
-			{
-				++iCount;
-			}
-			else
-			{
-				stError.sStage = "pool";
-				stError.sMessage = "connection pool full";
-				return OI_ERR_BUSY;
-			}
+			++iCount;
 		}
-		struct Lease
-		{
-			State& stState;
-			std::unique_ptr<Connection>& pConnection;
-			Error& stError;
-			bool bReusable = false;
-			void Reset() noexcept
-			{
-				if (bReusable && pConnection)
-				{
-					try
-					{
-						if (!pConnection->Healthy())
-						{
-							bReusable = false;
-							return;
-						}
-						stError.stCleanup.bFailed = true;
-						Error stResetError;
-						bReusable = pConnection->Reset(stResetError);
-						if (bReusable)
-						{
-							stError.stCleanup.bFailed = false;
-						}
-						else
-						{
-							stError.stCleanup.sStage = std::move(stResetError.sStage);
-							stError.stCleanup.iNativeCode = stResetError.iNativeCode;
-							stError.stCleanup.sSqlState = std::move(stResetError.sSqlState);
-							stError.stCleanup.sMessage = std::move(stResetError.sMessage);
-						}
-					}
-					catch (...)
-					{
-						bReusable = false;
-						stError.stCleanup.bFailed = true;
-						stError.stCleanup.bException = true;
-					}
-				}
-			}
-			~Lease()
-			{
-				OI::Thread::NativeMutexGuard stGuard(stState.stMutex);
-				if (bReusable && pConnection && !stState.bClosed)
-				{
-					try
-					{
-						stState.vIdle.push_back(std::move(pConnection));
-						return;
-					}
-					catch (...)
-					{
-					}
-				}
-				--stState.iCount;
-			}
-		} stLease{*this, pConnection, stError};
-		vResults.clear();
-		if (!pConnection)
+		try
 		{
 			pConnection = pDriver->Connect(stError);
-			if (!pConnection)
-			{
-				return OI_ERR_CONNECT;
-			}
 		}
-		if (bTransaction)
+		catch (...)
 		{
-			const int32_t iStatus = pConnection->ExecuteControl("BEGIN", stError);
-			if (iStatus != OI_OK)
-			{
-				return iStatus;
-			}
+			OI::Thread::NativeMutexGuard stGuard(stMutex);
+			--iCount;
+			throw;
 		}
-		struct TransactionGuard
+		if (!pConnection)
 		{
-			Connection& stConnection;
-			bool bActive;
-			~TransactionGuard()
+			OI::Thread::NativeMutexGuard stGuard(stMutex);
+			--iCount;
+			return OI_ERR_CONNECT;
+		}
+		return OI_OK;
+	}
+
+	void Release(std::unique_ptr<Connection> pConnection, bool bReusable, Error& stError) noexcept
+	{
+		if (!pConnection)
+		{
+			return;
+		}
+		try
+		{
+			if (bReusable && pConnection->Healthy())
 			{
-				if (bActive)
+				Error stReset;
+				if (pConnection->Reset(stReset))
 				{
-					try
+					OI::Thread::NativeMutexGuard stGuard(stMutex);
+					if (!bClosed)
 					{
-						Result stIgnored;
-						Error stIgnoredError;
-						stConnection.ExecuteControl("ROLLBACK", stIgnoredError);
-					}
-					catch (...)
-					{
+						vIdle.push_back(std::move(pConnection));
+						return;
 					}
 				}
-			}
-		} stTransaction{*pConnection, bTransaction};
-		auto fnRollback = [pConnectionLocal = pConnection.get(), pError = &stError]() noexcept -> bool
-		{
-			try
-			{
-				Result stIgnored;
-				Error stRollbackError;
-				if (pConnectionLocal->ExecuteControl("ROLLBACK", stRollbackError) == OI_OK)
+				else
 				{
-					return true;
+					stError.stCleanup = {true, false, std::move(stReset.sStage), stReset.iNativeCode,
+					    std::move(stReset.sSqlState), std::move(stReset.sMessage)};
 				}
-				pError->stCleanup.bFailed = true;
-				pError->stCleanup.sStage = "rollback";
-				pError->stCleanup.iNativeCode = stRollbackError.iNativeCode;
-				pError->stCleanup.sSqlState = std::move(stRollbackError.sSqlState);
-				pError->stCleanup.sMessage = std::move(stRollbackError.sMessage);
 			}
-			catch (...)
+		}
+		catch (...)
+		{
+			stError.stCleanup.bFailed = true;
+			stError.stCleanup.bException = true;
+		}
+		OI::Thread::NativeMutexGuard stGuard(stMutex);
+		--iCount;
+	}
+
+	static bool Rollback(Connection& stConnection, Error& stError) noexcept
+	{
+		try
+		{
+			Error stRollback;
+			if (stConnection.ExecuteControl("ROLLBACK", stRollback) == OI_OK)
 			{
-				pError->stCleanup.bFailed = true;
-				pError->stCleanup.bException = true;
+				return true;
 			}
-			return false;
-		};
+			stError.stCleanup = {true, false, "rollback", stRollback.iNativeCode,
+			    std::move(stRollback.sSqlState), std::move(stRollback.sMessage)};
+		}
+		catch (...)
+		{
+			stError.stCleanup.bFailed = true;
+			stError.stCleanup.bException = true;
+		}
+		return false;
+	}
+
+	static int32_t Execute(Connection& stConnection, std::span<const BoundSql> vStatements, std::vector<Result>& vResults, Error& stError)
+	{
 		for (const auto& stBoundSql : vStatements)
 		{
 			Result stResult;
-			int32_t iStatus = pConnection->Execute(stBoundSql, stResult, stError);
+			int32_t iStatus = stConnection.Execute(stBoundSql, stResult, stError);
 			if (iStatus == OI_OK && stBoundSql.stExpectedAffected && stResult.iAffected != *stBoundSql.stExpectedAffected)
 			{
 				stError.sStage = "affected_rows";
@@ -495,36 +445,255 @@ struct Client::State
 			}
 			if (iStatus != OI_OK)
 			{
-				if (bTransaction)
-				{
-					stLease.bReusable = fnRollback();
-					stTransaction.bActive = false;
-				}
-				else
-				{
-					stLease.bReusable = true;
-				}
-				stLease.Reset();
 				return iStatus;
 			}
 			vResults.push_back(std::move(stResult));
 		}
-		if (bTransaction)
-		{
-			const int32_t iStatus = pConnection->ExecuteControl("COMMIT", stError);
-			if (iStatus != OI_OK)
-			{
-				(void)fnRollback();
-				stTransaction.bActive = false;
-				return iStatus;
-			}
-			stTransaction.bActive = false;
-		}
-		stLease.bReusable = true;
-		stLease.Reset();
 		return OI_OK;
 	}
+
+	int32_t Run(std::span<const BoundSql> vStatements, bool bTransaction, std::vector<Result>& vResults, Error& stError)
+	{
+		std::unique_ptr<Connection> pConnection;
+		int32_t iCode = Acquire(pConnection, stError);
+		if (iCode != OI_OK)
+		{
+			return iCode;
+		}
+		bool bActive = false;
+		bool bReusable = false;
+		try
+		{
+			if (bTransaction)
+			{
+				iCode = pConnection->ExecuteControl("BEGIN", stError);
+				bActive = iCode == OI_OK;
+			}
+			if (iCode == OI_OK)
+			{
+				iCode = Execute(*pConnection, vStatements, vResults, stError);
+				bReusable = true;
+				if (bActive && iCode == OI_OK)
+				{
+					iCode = pConnection->ExecuteControl("COMMIT", stError);
+					bReusable = iCode == OI_OK;
+				}
+				if (bActive && iCode != OI_OK)
+				{
+					bReusable = Rollback(*pConnection, stError) && bReusable;
+				}
+			}
+		}
+		catch (...)
+		{
+			if (bActive)
+			{
+				Rollback(*pConnection, stError);
+			}
+			Release(std::move(pConnection), false, stError);
+			throw;
+		}
+		Release(std::move(pConnection), bReusable, stError);
+		return iCode;
+	}
 };
+
+struct Client::TransactionState
+{
+	enum class Operation
+	{
+		Begin,
+		Execute,
+		Commit,
+		Rollback
+	};
+	std::shared_ptr<State> pPool;
+	std::unique_ptr<Connection> pConnection;
+	std::atomic_bool bBusy = false;
+	std::atomic_bool bFinished = false;
+	std::atomic_bool bAbandoned = false;
+
+	explicit TransactionState(std::shared_ptr<State> pPoolLocal)
+	    : pPool(std::move(pPoolLocal))
+	{
+	}
+	~TransactionState()
+	{
+		if (pConnection)
+		{
+			Error stError;
+			const bool bReusable = State::Rollback(*pConnection, stError);
+			pPool->Release(std::move(pConnection), bReusable, stError);
+		}
+	}
+	static void Destroy(TransactionState* pState) noexcept
+	{
+		if (pState->pConnection)
+		{
+			try
+			{
+				const auto iType = pState->pPool->iType;
+				if (OI::Thread::SubmitBlockingWork(iType, [pState]()
+				{
+					delete pState;
+				}) == OI_OK)
+				{
+					return;
+				}
+			}
+			catch (...)
+			{
+			}
+		}
+		delete pState;
+	}
+
+	int32_t Run(Operation iOperation, std::span<const BoundSql> vStatements, std::vector<Result>& vResults, Error& stError)
+	{
+		if (bAbandoned.load() || bFinished.load() || (iOperation != Operation::Begin && !pConnection))
+		{
+			stError.sStage = "transaction_closed";
+			return OI_ERR_INVALID_ARGUMENT;
+		}
+		int32_t iCode = OI_OK;
+		bool bReusable = false;
+		try
+		{
+			switch (iOperation)
+			{
+			case Operation::Begin:
+				iCode = pPool->Acquire(pConnection, stError);
+				if (iCode == OI_OK)
+				{
+					iCode = pConnection->ExecuteControl("BEGIN", stError);
+				}
+				if (iCode == OI_OK)
+				{
+					return OI_OK;
+				}
+				break;
+			case Operation::Execute:
+				iCode = State::Execute(*pConnection, vStatements, vResults, stError);
+				if (iCode == OI_OK)
+				{
+					return OI_OK;
+				}
+				bReusable = State::Rollback(*pConnection, stError);
+				break;
+			case Operation::Commit:
+				iCode = pConnection->ExecuteControl("COMMIT", stError);
+				bReusable = iCode == OI_OK;
+				if (!bReusable)
+				{
+					State::Rollback(*pConnection, stError);
+				}
+				break;
+			case Operation::Rollback:
+				iCode = pConnection->ExecuteControl("ROLLBACK", stError);
+				bReusable = iCode == OI_OK;
+				break;
+			}
+		}
+		catch (...)
+		{
+			if (pConnection)
+			{
+				State::Rollback(*pConnection, stError);
+			}
+			pPool->Release(std::move(pConnection), false, stError);
+			bFinished = true;
+			throw;
+		}
+		pPool->Release(std::move(pConnection), bReusable, stError);
+		bFinished = true;
+		return iCode;
+	}
+
+	static OI::Coro::TaskResult<int32_t> Dispatch(std::shared_ptr<TransactionState> pOwner, Operation iOperation, std::vector<BoundSql> vStatements,
+	    Result* pResult, std::vector<Result>* pResults, Error& stError)
+	{
+		// A completed Task can be retained by its caller. Release ownership at
+		// coroutine exit instead of retaining the connection in its parameters.
+		auto pState = std::move(pOwner);
+		stError = {};
+		if (!pState || pState->bFinished || pState->bAbandoned)
+		{
+			stError.sStage = "transaction_closed";
+			co_return OI_ERR_INVALID_ARGUMENT;
+		}
+		if (pState->bBusy.exchange(true))
+		{
+			stError.sStage = "transaction_busy";
+			co_return OI_ERR_BUSY;
+		}
+		struct OperationGuard
+		{
+			TransactionState& stState;
+			~OperationGuard()
+			{
+				stState.bBusy = false;
+			}
+		} stGuard{*pState};
+		std::vector<Result> vResults;
+		const int32_t iCode = co_await OI::Coro::RunBlocking(pState->pPool->iType, &TransactionState::Run, *pState, iOperation, std::move(vStatements), vResults, stError);
+		if (iCode == OI_OK)
+		{
+			if (pResult)
+			{
+				*pResult = std::move(vResults.front());
+			}
+			if (pResults)
+			{
+				*pResults = std::move(vResults);
+			}
+		}
+		else if (iOperation == Operation::Begin)
+		{
+			pState->bFinished = true;
+		}
+		co_return iCode;
+	}
+};
+
+bool Client::SameContext(const Client& stOther) const noexcept
+{
+	return m_pState == stOther.m_pState && !m_pTransaction.owner_before(stOther.m_pTransaction) && !stOther.m_pTransaction.owner_before(m_pTransaction);
+}
+
+bool Client::HasTransactionContext() const noexcept
+{
+	const std::weak_ptr<TransactionState> pEmpty;
+	return pEmpty.owner_before(m_pTransaction) || m_pTransaction.owner_before(pEmpty);
+}
+
+OI::Coro::TaskResult<int32_t> Client::BeginTransaction(OI::Db::Transaction& stTransaction, Error& stError) const
+{
+	if (!m_pState || (stTransaction.m_pOwner && !stTransaction.m_pOwner->bFinished))
+	{
+		return BuildStatus(OI_ERR_INVALID_ARGUMENT, stError);
+	}
+	auto pState = std::shared_ptr<TransactionState>(new TransactionState(m_pState), TransactionState::Destroy);
+	stTransaction.m_pOwner = pState;
+	return TransactionState::Dispatch(std::move(pState), TransactionState::Operation::Begin, {}, nullptr, nullptr, stError);
+}
+
+Transaction::~Transaction()
+{
+	if (m_pOwner)
+	{
+		m_pOwner->bAbandoned = true;
+	}
+}
+
+OI::Coro::TaskResult<int32_t> Transaction::Commit(Error& stError)
+{
+	return Client::TransactionState::Dispatch(m_pOwner, Client::TransactionState::Operation::Commit, {}, nullptr, nullptr, stError);
+}
+
+OI::Coro::TaskResult<int32_t> Transaction::Rollback(Error& stError)
+{
+	return Client::TransactionState::Dispatch(m_pOwner, Client::TransactionState::Operation::Rollback, {}, nullptr, nullptr, stError);
+}
 
 Client::Client(std::shared_ptr<Driver> pDriver, size_t iConnectionLimit, OI::Thread::BlockingType iType)
 {
@@ -541,6 +710,10 @@ OI::Coro::TaskResult<int32_t> Client::Close() const
 	auto pState = m_pState;
 	if (!pState)
 	{
+		if (HasTransactionContext())
+		{
+			return ReadyStatus(OI_ERR_INVALID_ARGUMENT);
+		}
 		return ReadyStatus(OI_OK);
 	}
 	pState->StopAccepting();
@@ -555,7 +728,13 @@ OI::Coro::TaskResult<int32_t> Client::Call(std::string sSql, std::vector<Paramet
 	auto pState = m_pState;
 	if (!pState)
 	{
-		return BuildStatus(OI_ERR_INVALID_ARGUMENT, stError);
+		if (!HasTransactionContext())
+		{
+			return BuildStatus(OI_ERR_INVALID_ARGUMENT, stError);
+		}
+		std::vector<BoundSql> vStatements;
+		vStatements.push_back({std::move(sSql), std::move(vParameters)});
+		return TransactionState::Dispatch(m_pTransaction.lock(), TransactionState::Operation::Execute, std::move(vStatements), &stResult, nullptr, stError);
 	}
 	stError = {};
 	return OI::Coro::RunBlocking(pState->iType, [pState, stBoundSql = BoundSql{std::move(sSql), std::move(vParameters)}, pResult = &stResult, pError = &stError]() -> int32_t
@@ -575,7 +754,11 @@ OI::Coro::TaskResult<int32_t> Client::Transaction(Batch stBatch, std::vector<Res
 	auto pState = m_pState;
 	if (!pState)
 	{
-		return BuildStatus(OI_ERR_INVALID_ARGUMENT, stError);
+		if (!HasTransactionContext())
+		{
+			return BuildStatus(OI_ERR_INVALID_ARGUMENT, stError);
+		}
+		return TransactionState::Dispatch(m_pTransaction.lock(), TransactionState::Operation::Execute, std::move(stBatch.m_vCommands), nullptr, &vResults, stError);
 	}
 	stError = {};
 	return OI::Coro::RunBlocking(pState->iType, [pState, vStatements = std::move(stBatch.m_vCommands), pResults = &vResults, pError = &stError]() -> int32_t

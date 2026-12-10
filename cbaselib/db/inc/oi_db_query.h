@@ -59,6 +59,22 @@ concept DbComparisonValue = (std::is_arithmetic_v<M> && DbNumericParameter<V>) |
                             (!std::is_arithmetic_v<M> && std::is_convertible_v<const V&, M> && !std::is_null_pointer_v<V>);
 
 template <typename C, typename M>
+class FieldArithmetic
+{
+	template <typename, typename>
+	friend class Cond;
+	template <typename>
+	friend class UpdateSet;
+	M C::*m_pMember;
+	char m_iOperator;
+	Parameter m_stOperand;
+	FieldArithmetic(M C::*pMember, char iOperator, Parameter stOperand)
+	    : m_pMember(pMember), m_iOperator(iOperator), m_stOperand(std::move(stOperand))
+	{
+	}
+};
+
+template <typename C, typename M>
 class Cond
 {
 	M C::*m_pMember;
@@ -137,6 +153,18 @@ class Cond
 	}
 
   public:
+	template <DbNumericParameter V>
+	    requires(std::is_arithmetic_v<M> && !std::same_as<M, bool> && !std::same_as<V, bool>)
+	[[nodiscard]] FieldArithmetic<C, M> operator+(V stValue) const
+	{
+		return {m_pMember, '+', EncodeDbValue(stValue)};
+	}
+	template <DbNumericParameter V>
+	    requires(std::is_arithmetic_v<M> && !std::same_as<M, bool> && !std::same_as<V, bool>)
+	[[nodiscard]] FieldArithmetic<C, M> operator-(V stValue) const
+	{
+		return {m_pMember, '-', EncodeDbValue(stValue)};
+	}
 	explicit Cond(M C::*pMember)
 	    : m_pMember(pMember)
 	{
@@ -222,38 +250,68 @@ bool PickedNames(std::vector<std::string>& vNames, M C::*... pMembers)
 	return (AppendPickedName(vNames, pMembers) && ...);
 }
 
-// 表达式和投影使用行类型。分页和 SQL 生成只保留一份实现。
-class QueryPlan
+// SET expressions only take mapped members and bound values. MySQL assigns
+// left-to-right, so an expression cannot read a column already overwritten.
+template <typename C>
+class UpdateSet
 {
-	template <typename C>
-	friend class TableQuery;
+	friend class TableQuery<C>;
+	Picked m_stAssignments;
+	std::vector<std::string> m_vNames;
+	bool m_bValid = true;
 
-	struct Step
+	template <typename M>
+	bool Target(M C::*pMember)
 	{
-		BoundSql stFilter;
-		std::string sOrder;
-		uint64_t iOffset = 0;
-		std::optional<uint64_t> stLimit;
-		bool Paged() const noexcept
+		const auto* pField = FindField(pMember);
+		if (!m_bValid || !pField || pField->bKey || !AppendPickedName(m_vNames, pMember))
 		{
-			return iOffset != 0 || stLimit.has_value();
+			m_bValid = false;
+			return false;
 		}
-	};
+		if (!m_stAssignments.sAssignments.empty())
+		{
+			m_stAssignments.sAssignments += ",";
+		}
+		m_stAssignments.sAssignments += QuoteName(pField->pColumn) + "=";
+		return true;
+	}
 
-	std::string m_sTable;
-	std::vector<Step> m_vPages;
-	Step m_stStep;
-	bool m_bValid;
-	explicit QueryPlan(std::string sTable);
-	Step& AfterPage();
-	void Filter(std::string sCondition, std::vector<Parameter> vParameters);
-	void Sort(const char* pColumn, bool bDescending, bool bAppend);
-	void Limit(int32_t iCount);
-	void Offset(int32_t iCount);
-	BoundSql ReadSql(const std::string& sColumns, bool bOrdered = true) const;
-	BoundSql WriteSql(const Picked* pAssignments) const;
-	static OI::Coro::TaskResult<int32_t> Invalid(Error& stError);
-	static OI::Coro::TaskResult<int32_t> Write(Client stClient, BoundSql stSql, uint64_t& iAffected, Error& stError);
+  public:
+	template <typename M>
+	UpdateSet& SetProperty(M C::*pMember, std::type_identity_t<M> stValue)
+	{
+		if (Target(pMember))
+		{
+			C stRow{};
+			stRow.*pMember = std::move(stValue);
+			try
+			{
+				m_stAssignments.vParameters.push_back(FindField(pMember)->fnEncode(stRow));
+				m_stAssignments.sAssignments += "?";
+			}
+			catch (const std::invalid_argument&)
+			{
+				m_bValid = false;
+			}
+		}
+		return *this;
+	}
+	template <typename M>
+	UpdateSet& SetProperty(M C::*pMember, FieldArithmetic<C, M> stExpression)
+	{
+		const char* pSource = ColumnOf(stExpression.m_pMember);
+		if (!pSource || std::find(m_vNames.begin(), m_vNames.end(), pSource) != m_vNames.end())
+		{
+			m_bValid = false;
+		}
+		if (Target(pMember))
+		{
+			m_stAssignments.sAssignments += QuoteName(pSource) + stExpression.m_iOperator + "?";
+			m_stAssignments.vParameters.push_back(std::move(stExpression.m_stOperand));
+		}
+		return *this;
+	}
 };
 
 template <typename C, typename... M>
@@ -292,7 +350,7 @@ class TableQuery
 			sCondition += "l." + QuoteName(vLeft[iIndex]) + "=r." + QuoteName(vRight[iIndex]);
 		}
 		BoundSql stSource;
-		if (!sCondition.empty() && m_stClient.m_pState == stOther.m_stClient.m_pState)
+		if (!sCondition.empty() && m_stClient.SameContext(stOther.m_stClient))
 		{
 			auto stLeft = m_stPlan.ReadSql("*");
 			auto stRight = stOther.m_stPlan.ReadSql("*");
@@ -337,7 +395,7 @@ class TableQuery
 	static OI::Coro::TaskResult<int32_t> ReadOne(TableQuery stQuery, std::optional<C>& stOutput, Error& stError, int32_t iLimit)
 	{
 		stQuery.m_stPlan.Limit(iLimit);
-		auto stSql = stQuery.m_stPlan.ReadSql(C::DbColumnList());
+		auto stSql = stQuery.ToSql();
 		if (stSql.sSql.empty())
 		{
 			co_return co_await QueryPlan::Invalid(stError);
@@ -419,32 +477,54 @@ class TableQuery
 		stNext.m_stPlan.Offset(iCount);
 		return stNext;
 	}
+	[[nodiscard]] BoundSql ToSql() const
+	{
+		return m_stPlan.ReadSql(C::DbColumnList());
+	}
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> ToList(std::vector<C>& vRows, Error& stError) const
 	{
-		auto stSql = m_stPlan.ReadSql(C::DbColumnList());
+		auto stSql = ToSql();
 		if (stSql.sSql.empty())
 		{
 			return QueryPlan::Invalid(stError);
 		}
 		return Read(m_stClient, std::move(stSql), vRows, stError);
 	}
-	[[nodiscard]] OI::Coro::TaskResult<int32_t> Count(uint64_t& iCount, Error& stError) const
+	[[nodiscard]] BoundSql ToCountSql() const
 	{
 		auto stSql = m_stPlan.ReadSql("1", false);
+		if (!stSql.sSql.empty())
+		{
+			stSql.sSql = "SELECT COUNT(*) FROM (" + stSql.sSql + ") AS oi_count";
+		}
+		return stSql;
+	}
+	[[nodiscard]] OI::Coro::TaskResult<int32_t> Count(uint64_t& iCount, Error& stError) const
+	{
+		auto stSql = ToCountSql();
 		if (stSql.sSql.empty())
 		{
 			return QueryPlan::Invalid(stError);
 		}
-		return m_stClient.Scalar("SELECT COUNT(*) FROM (" + stSql.sSql + ") AS oi_count", std::move(stSql.vParameters), iCount, stError);
+		return m_stClient.Scalar(std::move(stSql.sSql), std::move(stSql.vParameters), iCount, stError);
+	}
+	[[nodiscard]] BoundSql ToAnySql() const
+	{
+		auto stSql = m_stPlan.ReadSql("1", false);
+		if (!stSql.sSql.empty())
+		{
+			stSql.sSql = "SELECT EXISTS(" + stSql.sSql + ") AS oi_found";
+		}
+		return stSql;
 	}
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Any(bool& bFound, Error& stError) const
 	{
-		auto stSql = m_stPlan.ReadSql("1", false);
+		auto stSql = ToAnySql();
 		if (stSql.sSql.empty())
 		{
 			return QueryPlan::Invalid(stError);
 		}
-		return m_stClient.Scalar("SELECT EXISTS(" + stSql.sSql + ") AS oi_found", std::move(stSql.vParameters), bFound, stError);
+		return m_stClient.Scalar(std::move(stSql.sSql), std::move(stSql.vParameters), bFound, stError);
 	}
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> FirstOrDefault(std::optional<C>& stOutput, Error& stError) const
 	{
@@ -485,25 +565,47 @@ class TableQuery
 
 	template <typename... M>
 	    requires(sizeof...(M) > 0)
-	[[nodiscard]] OI::Coro::TaskResult<int32_t> ExecuteUpdate(const C& stValues, uint64_t& iAffected, Error& stError, M C::*... pMembers) const
+	[[nodiscard]] BoundSql ToUpdateSql(const C& stValues, M C::*... pMembers) const
 	{
 		Picked stAssignments;
 		try
 		{
 			if (!(Writable(pMembers) && ...) || Pick(stValues, stAssignments, pMembers...) != OI_OK)
 			{
-				return QueryPlan::Invalid(stError);
+				return {};
 			}
 		}
 		catch (const std::invalid_argument&)
 		{
-			return QueryPlan::Invalid(stError);
+			return {};
 		}
-		return QueryPlan::Write(m_stClient, m_stPlan.WriteSql(&stAssignments), iAffected, stError);
+		return m_stPlan.WriteSql(&stAssignments);
+	}
+	template <typename... M>
+	    requires(sizeof...(M) > 0)
+	[[nodiscard]] OI::Coro::TaskResult<int32_t> ExecuteUpdate(const C& stValues, uint64_t& iAffected, Error& stError, M C::*... pMembers) const
+	{
+		return QueryPlan::Write(m_stClient, ToUpdateSql(stValues, pMembers...), iAffected, stError);
+	}
+	[[nodiscard]] BoundSql ToDeleteSql() const
+	{
+		return m_stPlan.WriteSql(nullptr);
 	}
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> ExecuteDelete(uint64_t& iAffected, Error& stError) const
 	{
-		return QueryPlan::Write(m_stClient, m_stPlan.WriteSql(nullptr), iAffected, stError);
+		return QueryPlan::Write(m_stClient, ToDeleteSql(), iAffected, stError);
+	}
+	[[nodiscard]] BoundSql ToUpdateSql(const UpdateSet<C>& stSetters) const
+	{
+		if (!stSetters.m_bValid || stSetters.m_vNames.empty())
+		{
+			return {};
+		}
+		return m_stPlan.WriteSql(&stSetters.m_stAssignments);
+	}
+	[[nodiscard]] OI::Coro::TaskResult<int32_t> ExecuteUpdate(const UpdateSet<C>& stSetters, uint64_t& iAffected, Error& stError) const
+	{
+		return QueryPlan::Write(m_stClient, ToUpdateSql(stSetters), iAffected, stError);
 	}
 };
 
@@ -573,6 +675,10 @@ class TableProjection
 	}
 
   public:
+	[[nodiscard]] BoundSql ToSql() const
+	{
+		return m_stSql;
+	}
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> ToList(std::vector<Value>& vOutput, Error& stError) const
 	{
 		return Read(*this, vOutput, stError);

@@ -62,13 +62,72 @@ if (iStatus != OI_OK)
 
 本节接口无法表达的复杂查询和跨表写入使用 `Pick` 或下文的参数化 SQL；表名用 `QuoteName` 加反引号前先自己校验。协议导出的逐表 SQL 可处理新增列和索引；手工 SQL 的执行仍由调用方负责。
 
-旧版先构造语句再调用的代码，可迁移到这些 `Client` 成员；复杂查询仍使用下文的参数化 SQL。
+### 从手写 SQL 迁移
+
+单表条件查询可以先筛选再投影，多列结果的元组类型按所选字段排列。
+
+```cpp
+std::vector<std::tuple<int64_t, std::string>> vRows;
+OI::Db::Error stError;
+const int32_t iStatus = co_await stMysql.Set<Row>()
+    .Where(OI::Db::Cond(&Row::iId) >= 1)
+    .Select(&Row::iId, &Row::sName)
+    .ToList(vRows, stError);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+```
+
+这里假设 ID 为 `int64_t`、名称为 `std::string`。无匹配行时成功并输出空数组，失败时保留原输出。按主键的 `Select` 无行返回 `OI_ERR_NOT_FOUND`。如果原来按租户和记录 ID 共同过滤，改写时仍须保留两个条件。多个即时调用分别执行。
+
+需要把按键操作或插入与其他语句放进同一个事务时，可使用公开的语句构造函数生成 SQL 和绑定参数。以下示例先按主键更新，再插入另一行。
+
+```cpp
+OI::Db::BoundSql stUpdate;
+int32_t iStatus = OI::Db::BuildUpdateByKey(Row::DbTableName(), stRow, stUpdate, &Row::sName);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+OI::Db::BoundSql stInsert;
+iStatus = OI::Db::BuildInsert(OtherRow::DbTableName(), stOtherRow, stInsert);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+
+OI::Db::Batch stBatch;
+stBatch.AddExpectAffected(1, std::move(stUpdate.sSql), std::move(stUpdate.vParameters));
+stBatch.Add(std::move(stInsert.sSql), std::move(stInsert.vParameters));
+std::vector<OI::Db::Result> vResults;
+OI::Db::Error stError;
+iStatus = co_await stMysql.Transaction(std::move(stBatch), vResults, stError);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+```
+
+这些构造入口还包括 `BuildSelectByKey`、`BuildDeleteByKey` 和 `BuildUpsert`，均接收显式表名。构造失败时语句输出不变。业务要求恰好影响一行时用 `AddExpectAffected`。更新匹配到一行却未改变值时，MySQL 的实际影响行数可能为零。清理允许零到多行时用 `Add`。普通插入遇到重复键返回 `OI_ERR_EXIST`。事务成功后结果按语句顺序输出，语句失败或行数不符则停止并尝试回滚，保留原输出。提交失败时结果可能不确定，详见[事务](#事务)。
+
+条件查询、投影和条件删除可导出 `BoundSql`，并将 SQL 与绑定参数加入 `Batch`。需要先读再决定写入时可使用下文显式事务；事先确定的命令可用 `Batch`。锁定读取、带资格校验的 `INSERT ... SELECT` 或多表删除可使用参数化 SQL。
 
 <a id="条件查询从-linq-到单表查询"></a>
 
 ## 查询接口：从 LINQ 到关联与分组
 
 EF Core 用 LINQ 组合强类型查询，再由数据库提供程序转换并执行；`Where` 只构建查询，`ToListAsync` 执行查询。参见 [EF Core 查询数据](https://learn.microsoft.com/ef/core/querying/) 和 [异步查询](https://learn.microsoft.com/en-us/ef/core/miscellaneous/async)。本项目沿用这种组合思路，支持协议行筛选、关联和分组。
+
+### 与 EF Core 的公开调用对照
+
+公开数据库接口以 EF Core 为参照，尽量对齐操作名、组合顺序、执行时机、事务边界和结果语义。
+目前 C# 的 `await query.ToListAsync()` 对应 C++ 的 `co_await stQuery.ToList(vRows, stError)`。C++ 用返回码和输出参数表达结果，先检查状态码再读取行、影响行数或插入 ID。
+
+- **查询组合已支持。** `Set`、`Where`、`OrderBy`、`Skip`、`Take`、`Select` 可组合单表查询，`ToList`、`FirstOrDefault`、`Count` 等执行查询。行是普通 C++ 值对象，修改后显式写回。EF Core 另提供实体跟踪与 `SaveChanges`。[EF Core 实体跟踪](https://learn.microsoft.com/en-us/ef/core/querying/tracking)
+- **显式事务。** `BeginTransaction` 后通过事务上下文读取和写入，最后 `Commit` 或 `Rollback`；`Batch` 适合事先确定的命令。
+- **条件更新。** `UpdateSet::SetProperty` 支持固定值及基于旧列值的加减；结果可检查影响行数。
+- **关联结果组合。** 两侧过滤与分页发生在连接前，连接后可继续排序、分页及投影一侧或两侧；迁移时核对分页作用于父记录还是展开后的结果行。
 
 例如查询 ID 不小于 1 且名字为 `a` 或 `b` 的行，EF Core 可以写为：
 
@@ -155,6 +214,19 @@ if (iStatus != OI_OK)
 
 `Count(iTotal, stError)` 读取数量，`Any(bExists, stError)` 检查是否存在匹配行。`FirstOrDefault(stRow, stError)` 和 `SingleOrDefault(stRow, stError)` 输出 `std::optional<Row>`；无匹配行时成功并重置输出。`SingleOrDefault` 遇到多行返回 `OI_ERR_EXIST`，错误阶段为 `multiple_rows`，输出保持原值。执行入口均需 `co_await` 并先检查状态码，输出和 `Error` 须存活到任务真正结束。
 
+### 导出 SQL 与参数
+
+单表、投影及关联查询的 `ToSql()` 返回独立持有 SQL 和参数的 `BoundSql`；读取 `sSql` 和 `vParameters` 可用于核对，或通过 `stBatch.Add(stSql.sSql, stSql.vParameters)` 加入 `Batch`。单表计数和存在性分别使用 `ToCountSql()`、`ToAnySql()`；分组使用 `ToCountSql()`、`ToSumSql(成员)`；条件写入使用 `ToUpdateSql(更新值或 UpdateSet)` 和 `ToDeleteSql()`。首条与唯一记录检查的 SQL 分别用 `Take(1).ToSql()`、`Take(2).ToSql()` 导出；后者只生成读取两行的 SQL，多行判定仍由调用方执行。无效查询计划导出的 `sSql` 为空，不应执行。
+
+```cpp
+const auto stSql = stMysql.Set<Row>().Where(OI::Db::Cond(&Row::iId) == iId).ToSql();
+const auto& sSql = stSql.sSql;
+const auto& vParameters = stSql.vParameters;
+const auto sCheckScript = stSql.ToMySqlScript();
+```
+
+`stSql.ToMySqlScript()` 返回包含实际参数值的 MySQL 检查脚本，须在独立校验会话中一次执行完整脚本。脚本会执行语句，导出更新或删除后直接执行会真正修改数据库；应选用可丢弃的测试数据和环境。脚本含实值，不要记录到日志或共享材料。无法生成脚本时返回空字符串。
+
 ### 按条件更新和删除
 
 批量条件写入必须显式调用 `Where`。带排序或分页的查询执行写入时返回 `OI_ERR_INVALID_ARGUMENT`，错误阶段为 `build_statement`。空 `In` 集合匹配零行，不会扩大写入范围。`ExecuteUpdate` 从提供的行值中读取所列成员，`ExecuteDelete` 删除匹配行；两者通过 `iAffected` 返回影响行数。
@@ -173,11 +245,31 @@ if (iStatus != OI_OK)
 }
 ```
 
+也可以在数据库中根据旧值原子加减，条件和写入在同一条语句中执行：
+
+```cpp
+OI::Db::UpdateSet<Row> stDebit;
+stDebit.SetProperty(&Row::iCount, OI::Db::Cond(&Row::iCount) - 2);
+uint64_t iAffected = 0;
+OI::Db::Error stError;
+const int32_t iStatus = co_await stMysql.Set<Row>()
+    .Where(OI::Db::Cond(&Row::iId) == iId)
+    .Where(OI::Db::Cond(&Row::iCount) >= 2)
+    .ExecuteUpdate(stDebit, iAffected, stError);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+// iAffected 为零时按业务规则处理余额不足或记录不存在。
+```
+
+同一字段不能重复设置；写入必须显式 `Where`，带排序或分页的写入不支持。同一条 SET 中的表达式不能引用此前已被改写的列；复杂表达式、跨表条件和数据库函数可使用参数化 SQL。
+
 删除同样使用带条件的查询：`co_await stMysql.Set<Row>().Where(条件).ExecuteDelete(iAffected, stError)`。操作后检查返回码，再读取影响行数。
 
 ### 关联与分组
 
-`Join` 和 `LeftJoin` 按两个数据库字段的相等关系连接查询，连接键须同为数值类型或同为字符串。复合键可将两侧等长、非空的成员指针分别放入 `std::make_tuple(...)`，对应位置逐项相等并以 AND 连接；任一成员无效时整条查询失败。两侧查询须来自同一个 `Client` 或其副本；两侧各自的筛选和分页在连接前生效。以下假设 `Account::iId` 和 `Order::iAccountId` 为 `int64_t`，名称为 `std::string`：
+`Join` 和 `LeftJoin` 按两个数据库字段的相等关系连接查询，连接键须同为数值类型或同为字符串。复合键可将两侧等长、非空的成员指针分别放入 `std::make_tuple(...)`，对应位置逐项相等并以 AND 连接；任一成员无效时整条查询失败。两侧查询须来自同一个 `Client` 或其副本；两侧各自的筛选和分页在连接前生效。先给两侧分页再连接，会限制参与连接的行；连接后的排序和分页作用于展开的关联结果行。以下假设 `Account::iId` 和 `Order::iAccountId` 为 `int64_t`，名称为 `std::string`：
 
 ```cpp
 auto stAccounts = stMysql.Set<Account>().Where(Cond(&Account::iId) >= 1);
@@ -195,6 +287,27 @@ if (iStatus != OI_OK)
 ```
 
 不调用 `Select` 时，内连接输出 `std::pair<左行, 右行>`，左连接输出 `std::pair<左行, std::optional<右行>>`，右侧没有匹配时为空。投影可像上例每侧各选一列，也可用 `Select(std::make_tuple(左侧成员...), std::make_tuple(右侧成员...))` 分别选择多列；每侧单列是字段值，多列是对应字段类型的 `std::tuple`。左连接的右侧投影仍是 `std::optional`。
+
+关联后可继续排序、分页并只取需要的一侧。例如左连接后按账户及订单排序，取展开后的结果页，右侧不存在时使用 `std::nullopt`。假设 `Order::iId` 是唯一主键、类型为 `int64_t`，用它区分同一账户下的同名订单：
+
+```cpp
+std::vector<std::optional<std::string>> vNames;
+OI::Db::Error stError;
+const int32_t iStatus = co_await stMysql.Set<Account>()
+    .LeftJoin(stMysql.Set<Order>(), &Account::iId, &Order::iAccountId)
+    .OrderBy(&Account::iId)
+    .ThenBy(&Order::sName)
+    .ThenBy(&Order::iId)
+    .Skip(1).Take(10)
+    .SelectRight(&Order::sName)
+    .ToList(vNames, stError);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+```
+
+`SelectLeft`、`SelectRight` 分别只取一侧；也可用 `Select` 取两侧。自连接同一行类型时，排序用 `OrderBy(成员, OI::Db::JoinSide::Left)` 或 `JoinSide::Right` 显式区分左右；后续排序同样可指定侧。分页后再排序只重排已选出的页面；需要稳定分页应指定足够的排序键。
 
 `GroupBy` 按一个字段分组，`Count` 返回组键与 `uint64_t` 数量，`Sum` 返回组键与总和。例如按账户 ID 统计订单数：
 
@@ -265,6 +378,27 @@ if (iRet != OI_OK)
 `Call`、`Scalar` 和事务的输出及 `Error&` 都是借用，必须一直存活到后台工作真正结束。丢弃任务不取消工作，不能在等待超时或提前退出时释放这些对象；并发访问由调用方同步。成功时提交结果输出，失败时不要读取结果作为本次成功数据。公开 `Call` 和 `Transaction` 在提交前清空 `Error`；若阻塞池在进入驱动前拒绝，本次没有驱动错误详情。
 
 ## 事务
+
+以清理停用记录为例。记录不存在或当前仍启用时返回成功。删除时再次校验停用状态，其他事务在读取后启用记录也不会误删。示例在返回框架状态码的业务协程中运行，外层按项目约定处理数据库异常。
+
+```cpp
+OI::Db::Transaction stTx;
+OI::Db::Error stError;
+stError.ThrowIfFailed(co_await stMysql.BeginTransaction(stTx, stError));
+auto stRows = stTx.Set<Row>().Where(OI::Db::Cond(&Row::iId) == iId);
+std::optional<Row> stRecord;
+stError.ThrowIfFailed(co_await stRows.SingleOrDefault(stRecord, stError));
+if (!stRecord || stRecord->bActive)
+{
+    co_return co_await stTx.Rollback(stError);
+}
+uint64_t iAffected = 0;
+stError.ThrowIfFailed(co_await stRows.Where(OI::Db::Cond(&Row::bActive) == false)
+    .ExecuteDelete(iAffected, stError));
+co_return co_await stTx.Commit(stError);
+```
+
+事务持有一条连接直到提交、回滚或析构清理；事务上下文及从它创建的查询不能用于下一次事务。各次操作依次等待完成，不要并发使用同一个事务；并发操作返回 `OI_ERR_BUSY`。驱动执行失败会尝试回滚并关闭事务，提交失败可能结果不确定，不自动重试。构造、解码、业务校验或异常失败时调用方应停止并回滚，不要忽略错误后提交；对象离开作用域后会安排回滚清理；若后台清理调度被拒绝或抛异常，则按连接池既有规则在当前线程同步兜底，可能阻塞。Begin 或 Commit 等操作已经发起后，不能靠销毁事务对象取消已经进入驱动的操作；应等待其完成后再销毁，避免提交结果不确定。`Close` 停止连接池接纳新连接并清理空闲连接，不等待已借出的事务连接；已经取得连接的事务仍须自行等待操作并提交或回滚，归还时连接不会再进入已关闭的池。输出和错误对象须存活到操作真正结束，不能跨操作并发共用。事务仅支持事务表上的 DML 和读取，不支持 DDL、存储过程或隐式提交语句。
 
 用 `OI::Db::Batch stBatch`，逐条 `stBatch.Add(sSql, vParameters)`，再 `co_await stClient.Transaction(std::move(stBatch), vResults, stError)`。整组在同一条借用连接上按顺序执行，成功后结果按语句顺序返回；失败时尝试回滚，连接是否可复用取决于回滚和连接状态。事务仅支持事务表上的 DML 和读取；不要放入 DDL、事务控制、存储过程或会隐式提交的语句，不承诺 DDL 能回滚。提交失败可能存在结果不确定性，应用应按业务需要处理，不自动重试写入。
 

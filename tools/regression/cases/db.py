@@ -90,7 +90,8 @@ def parse_wake_metrics(text, case, hooks, budget=""):
 
 MYSQL_SECTIONS = (
     "row mapping", "typed query", "query operators", "query failures", "query writes",
-    "query relations", "query fixture", "transaction affected rows", "native FLOAT roundtrip",
+    "query relations", "joined projection and paging", "explicit transaction", "atomic field update", "sql export",
+    "query fixture", "transaction affected rows", "native FLOAT roundtrip",
     "cell predicates", "all field types batch", "error handling", "rows", "done",
 )
 

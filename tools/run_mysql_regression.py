@@ -133,6 +133,8 @@ def main():
             env["OI_TEST_MYSQL_ISOLATED"] = "1"
             if args.case == "mysql":
                 check_mysql_migrations(client[:-1], env, root)
+                script_file = root / "query-export.sql"
+                env["OI_TEST_MYSQL_EXPORT_FILE"] = str(script_file)
             command = [sys.executable, str(REPO / "tools" / "run_regressions.py"), "--case", args.case,
                        "--bin-dir", str(args.bin_dir), "--port-offset", str(args.port_offset)]
             if args.artifacts:
@@ -146,6 +148,17 @@ def main():
                 return code
             if args.case == "mysql-wake":
                 return 0
+            script = script_file.read_text(encoding="utf-8")
+            setup = ("CREATE TEMPORARY TABLE oi_export_check (id BIGINT PRIMARY KEY, sName VARBINARY(64));\n"
+                     "INSERT INTO oi_export_check VALUES (19,'other'),(23,'a?''b'),(29,'a?''b');\n")
+            expected = ["23", "?\t61275C3F00\t61275C3F00\t1\t-9223372036854775808\t18446744073709551615\t1\t1", "42"]
+            for mode in ("", "NO_BACKSLASH_ESCAPES"):
+                replay = subprocess.run(client[:-1] + ["--batch", "--skip-column-names", "--raw", "oi_regression"],
+                                        input=f"SET SESSION sql_mode='{mode}';\n" + setup + script, text=True,
+                                        encoding="utf-8", capture_output=True, env=env, timeout=30, check=True)
+                if replay.stdout.splitlines() != expected:
+                    raise RuntimeError(f"MySQL exported SQL replay mismatch ({mode!r}): {replay.stdout!r}")
+            print("mysql SQL export CLI PASS: generated page, typed parameters, both escaping modes", flush=True)
             pool = [sys.executable, str(REPO / "tools" / "run_regressions.py"), "--case", "registry-static",
                     "--bin-dir", str(args.bin_dir), "--port-offset", str(args.port_offset)]
             if args.artifacts:
