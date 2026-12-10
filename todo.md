@@ -14,6 +14,11 @@ MySQL 显式指定极小列宽时暂不拦截：例如 `VARBINARY(1)` 容不下�
 
 - WebSocket 服务端已接入；客户端后续按实际需求安排。
 
+### 数据库关联查询单列布尔投影与 SQL 脚本非 UTF-8 导出（2026-12-10 审查）
+
+- **关联查询单列 `bool` 投影退化为 `std::vector<bool>`（P2，代码确认）**：单表 `TableProjection` 已将单个 `bool` 列输出映射为 `int32_t`（0/1），但 `JoinColumns` 与 `JoinedQuery` 直接使用原始字段类型作为单侧单列 `Output`，导致 `SelectLeft(&Row::bActive).ToList(...)`、非自连接单侧 `Select(&Row::bActive).ToList(...)` 及内连接 `SelectRight(&Other::bActive).ToList(...)` 实例化为禁止的 `std::vector<bool>&`，且与单表投影契约不一致。方向：将 `JoinedQuery` 顶层 `bool` 元素输出（或单列 `bool` 投影）对齐为 `int32_t`（0/1），保留 `std::optional<bool>` 和 `std::pair` 组合语义并同步文档；验收在真库关联回归中断言单侧布尔列读回 `std::vector<int32_t>`。
+- **`BoundSql::ToMySqlScript()` 对非 UTF-8 的 `ParameterType::Text` 静默置 `NULL`（P2，WSL MySQL 8.0.46 实测复现）**：协议 `string` 默认映射 `LONGBLOB`，也可标记 `[dbtype VARBINARY n]` / `[dbtype BINARY n]`（如 `DbSample::sName` 存 `"a\0b\xff"`），C++ 绑定类型均为 `ParameterType::Text`。`ToMySqlScript()` 对非 ASCII 可打印的 `Text` 参数生成 `CONVERT(X'...' USING utf8mb4)`；含非 UTF-8 字节时 MySQL 报 `Warning 1300` 并将会话变量静默置为 `NULL`，`EXECUTE` 退出码仍为 0 却静默查出空结果或改错数据。方向：导出前校验 UTF-8，`sSql` 含非法 UTF-8 返回空串；对非 UTF-8 的 `Text` 参数回退为二进制字面量 `X'...'`（或整段返回空串拒绝生成），并在 SQL 导出 CLI 回归中覆盖含 `0xff` 的 `VARBINARY` 字符串重放断言。
+
 ### 流式上传前异步鉴权
 
 普通 HTTP 路由中间件在完整接收请求后执行，不能用来阻止未鉴权的流式上传。后续为流式上传设计请求头阶段的异步鉴权：鉴权成功前不得创建 sink、写入正文或发送 `100 Continue`；明确等待期间的读取背压、缓冲上限和取消/断连处理，拒绝时返回明确响应并完成连接与资源收尾。
