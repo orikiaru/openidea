@@ -2,6 +2,12 @@
 
 全量四组都通过时，改写下面的「全量」，只留最近一次。写明日期、平台、线程模式、通过项数，以及机器的 CPU 型号和实测频率。只跑了部分用例不要写成全量通过。操作步骤仍在 [testing.md](testing.md)。
 
+## 数据库条件查询专项（2026-12-10）
+
+Windows 和 Linux 单线程、多线程四路的 `mysql` 与同一数据库夹具启动的 `registry-static` 均通过。每路均输出 `mysql typed query bad=0`、`mysql done bad=0`、`pool done bad=0`，测试前后按进程归属清理成功。Windows 日志位于 `.local/query-mysql-final-{st,mt}`，Linux 日志位于 `.local/query-linux-results/{st,mt}/mysql`。
+
+Windows 附加安全检查首次少传 Redis 路径，补跑通过。Linux 多线程首次端口占用，换端口后通过；单线程重复单独运行 `registry-static` 时缺少夹具变量，报环境阻塞，同一数据库夹具内的该项已通过。本次为专项验证，未运行全仓矩阵。
+
 ## 日志输出业务回归（2026-12-08）
 
 最终增量构建后，Windows MSVC x64 Release 多线程和单线程的业务 `all` 各 27 项通过，Unix 专属 `tcp-error-rearm` 跳过；测试前后按归属清理正常。CPU Intel Core i9-11900K，3504 MHz。结果分别在 `.local/log-output-win-20261208/mt-all` 和 `.local/log-output-win-20261208/st-all`。这次是业务 `all`，与下方包含 MySQL 的矩阵记录分开。

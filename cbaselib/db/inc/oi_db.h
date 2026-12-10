@@ -277,6 +277,9 @@ struct Result
 	}
 };
 
+template <typename C>
+class TableQuery;
+
 class Client
 {
 	struct State;
@@ -288,8 +291,6 @@ class Client
 	OI::Coro::TaskResult<int32_t> WriteTable(const std::string& sTable, const std::vector<C>& vRows, Error& stError, F fnBuild, M... pMembers) const;
 	template <typename C>
 	static int32_t ReadByKey(const Result& stResult, C& stRow);
-	template <typename C>
-	static OI::Coro::TaskResult<int32_t> SelectAllRows(Client stClient, std::string sTable, std::vector<C>& vRows, Error& stError);
 	template <typename C, typename... M>
 	static OI::Coro::TaskResult<int32_t> SelectByKey(Client stClient, std::string sTable, C& stRow, Error& stError, M C::*... pMembers);
 	template <typename C, typename... M>
@@ -308,6 +309,8 @@ class Client
 	// Without Close, destruction may fall back to synchronous connection cleanup.
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Close() const;
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Call(std::string sSql, std::vector<Parameter> vParameters, Result& stResult, Error& stError) const;
+	template <typename C>
+	[[nodiscard]] TableQuery<C> Set(std::string sTable = C::DbTableName()) const;
 	template <typename C>
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> CreateTable(const std::string& sTable, Error& stError) const;
 	template <typename C>

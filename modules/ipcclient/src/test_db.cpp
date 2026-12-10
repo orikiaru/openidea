@@ -366,6 +366,50 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckBatchCrud(OI::Db::Client& stMysql, co
 	co_return iBad;
 }
 
+OI::Coro::TaskResult<int32_t> TestDb::CheckQuery(OI::Db::Client& stMysql, const std::string& sTable)
+{
+	using OI::Db::Cond;
+	using OI::RpcData::DbSample;
+	int32_t iBad = 0;
+	const DbSample stFull = MakeFullRow();
+	const DbSample stEdge = MakeEdgeRow();
+	const auto stTable = stMysql.Set<DbSample>(sTable);
+	const auto stBase = stTable.Where((Cond(&DbSample::iId) == stFull.iId) || (Cond(&DbSample::sCode) == stEdge.sCode));
+	OI::Db::Error stError;
+	std::vector<DbSample> vRead;
+
+	// 少一对括号就会把正 ID 也选进来；两行的主键、字段值均不相同。
+	int32_t iCode = co_await stBase.Where(Cond(&DbSample::iId) < 0).ToList(vRead, stError);
+	Expect(iBad, iCode == OI_OK && vRead.size() == 1 && SameRow(vRead.front(), stEdge), "query applies Where to entire OR");
+	iCode = co_await stBase.ToList(vRead, stError);
+	Expect(iBad, iCode == OI_OK && vRead.size() == 2 && vRead[0].iId != vRead[1].iId, "query branch preserves base");
+
+	std::string sName = stFull.sName;
+	const auto stName = Cond(&DbSample::sName) == sName;
+	sName.clear();
+	auto stTask = stTable.Where(stName && (Cond(&DbSample::iToken) == UINT64_MAX)).ToList(vRead, stError);
+	iCode = co_await stTask;
+	Expect(iBad, iCode == OI_OK && vRead.size() == 1 && SameRow(vRead.front(), stFull), "query owns embedded NUL string and full width unsigned parameter");
+
+	const auto stCodecs = (Cond(&DbSample::mJsonFlags) == stFull.mJsonFlags) && (Cond(&DbSample::vNumbers) == stFull.vNumbers);
+	iCode = co_await stTable.Where(stCodecs).ToList(vRead, stError);
+	Expect(iBad, iCode == OI_OK && vRead.size() == 1 && SameRow(vRead.front(), stFull), "query uses mapped JSON and PB field codecs");
+	iCode = co_await stTable.Where((Cond(&DbSample::iMask) < 256) && (Cond(&DbSample::iMask) >= 255)).ToList(vRead, stError);
+	Expect(iBad, iCode == OI_OK && vRead.size() == 1 && SameRow(vRead.front(), stFull), "query numeric bound is not narrowed to byte");
+	iCode = co_await stTable.Where((Cond(&DbSample::iId) <= stFull.iId) && (Cond(&DbSample::iId) > stEdge.iId)).ToList(vRead, stError);
+	Expect(iBad, iCode == OI_OK && vRead.size() == 1 && SameRow(vRead.front(), stFull), "query exclusive and inclusive bounds");
+	iCode = co_await stTable.Where(Cond(&DbSample::iId) != stFull.iId).Where(Cond(&DbSample::bActive) == true).ToList(vRead, stError);
+	Expect(iBad, iCode == OI_OK && vRead.empty(), "query empty match replaces output");
+
+	vRead = {stEdge};
+	iCode = co_await stBase.Where((Cond(&DbSample::iId) == stFull.iId) || (Cond(&DbSample::sCache) == "skip")).ToList(vRead, stError);
+	Expect(iBad, iCode == OI_ERR_INVALID_ARGUMENT && stError.sStage == "build_statement" && vRead.size() == 1 && SameRow(vRead.front(), stEdge), "query rejects unmapped predicate without broadening result");
+	iCode = co_await stMysql.Set<DbSample>("bad table").ToList(vRead, stError);
+	Expect(iBad, iCode == OI_ERR_INVALID_ARGUMENT && stError.sStage == "build_statement" && vRead.size() == 1 && SameRow(vRead.front(), stEdge), "query rejects invalid table and preserves output");
+	LOG_TRACE("mysql typed query bad=%d", iBad);
+	co_return iBad;
+}
+
 OI::Coro::TaskResult<int32_t> TestDb::CheckDefaultTable(OI::Db::Client& stMysql, const std::string& sExplicitTable)
 {
 	using OI::RpcData::DbSample;
@@ -386,8 +430,12 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckDefaultTable(OI::Db::Client& stMysql,
 
 	DbSample stRow = MakeFullRow();
 	stRow.sName = "default";
+	const auto stQuery = stMysql.Set<DbSample>().Where(OI::Db::Cond(&DbSample::sName) == stRow.sName);
 	iCode = co_await stMysql.Insert(stRow, stResult, stError);
 	Expect(iBad, iCode == OI_OK && stResult.iAffected == 1, "default insert");
+	std::vector<DbSample> vMatched;
+	iCode = co_await stQuery.ToList(vMatched, stError);
+	Expect(iBad, iCode == OI_OK && vMatched.size() == 1 && SameRow(vMatched.front(), stRow), "query executes after insert on default table");
 	iCode = co_await stMysql.Insert(stRow, stError);
 	Expect(iBad, iCode == OI_ERR_EXIST && stError.iNativeCode == 1062, "default duplicate insert");
 
@@ -402,6 +450,8 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckDefaultTable(OI::Db::Client& stMysql,
 	stRow.iCount = 42;
 	iCode = co_await stMysql.Update(stRow, stResult, stError, &DbSample::sName);
 	Expect(iBad, iCode == OI_OK && stResult.iAffected == 1, "default update result");
+	iCode = co_await stQuery.ToList(vMatched, stError);
+	Expect(iBad, iCode == OI_OK && vMatched.empty(), "same query sees completed update");
 	iCode = co_await stMysql.Select(stRow, stError, &DbSample::iCount);
 	Expect(iBad, iCode == OI_OK && stRow.iCount == UINT32_MAX && stRow.sName == "updated", "default projection");
 	stRow.iCount = 42;
@@ -695,6 +745,7 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckMysqlRows(OI::Db::Client& stMysql, co
 			iBad += co_await CheckDefaultTable(stMysql, sTable);
 		}
 		iBad += co_await CheckColumnTypes(stMysql, sTable);
+		iBad += co_await CheckQuery(stMysql, sTable);
 
 		// 主键重复的 INSERT 由库拒绝，原生错误必须是 ER_DUP_ENTRY（1062），连接错误等别的失败不算。
 		iStatus = co_await stMysql.Insert(sTable, vRows[0], stError);

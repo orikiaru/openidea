@@ -114,6 +114,7 @@ class DbCase(Case):
                 parse_wake_metrics(text, case, hooks, os.environ["OI_WAKE_P99_LIMIT_US"])
         elif case == "mysql":
             assert "mysql row mapping bad=0" in text
+            assert "mysql typed query bad=0" in text
             assert "mysql transaction affected rows bad=0" in text
             assert "mysql native FLOAT roundtrip bad=0" in text
             assert "mysql cell predicates bad=0" in text

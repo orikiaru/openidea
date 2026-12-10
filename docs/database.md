@@ -1,6 +1,6 @@
 # 数据库客户端
 
-数据库接口位于 `OI::Db`，MySQL 驱动位于 `OI::Mysql`。`Client::Call` 和 `Client::Transaction` 返回 `OI::Coro::TaskResult<int32_t>`；在协程中逐条 `co_await` 并检查返回码。底层同步 SDK 在分类阻塞池中执行，等待期间 poll 可继续处理事件。时序见 [单线程](sequence-diagram/single-thread/database.md) 和 [多线程](sequence-diagram/multi-thread/database.md)。
+数据库接口位于 `OI::Db`，MySQL 驱动位于 `OI::Mysql`。`Client::Call` 和 `Client::Transaction` 返回 `OI::Coro::TaskResult<int32_t>`；在协程中逐条 `co_await` 并检查返回码。底层同步 SDK 在分类阻塞池中执行，等待期间 poll 可继续处理事件。单表筛选见 [条件查询](#条件查询从-linq-到单表查询)。时序见 [单线程](sequence-diagram/single-thread/database.md) 和 [多线程](sequence-diagram/multi-thread/database.md)。
 
 ## 构建与初始化
 
@@ -42,7 +42,8 @@ MySQL 配置必须指定非空数据库名、1 至 65535 的有效端口，以�
 | `Insert(stRow, stError)` | 整行插入，主键冲突由数据库报错 |
 | `Upsert(stRow, stError)` | 整行写入，主键存在时更新非主键列 |
 | `Select(stRow, stError, 成员...)` | 按行中主键查询，不传成员读整行 |
-| `SelectAll(vRows, stError)` | 查询整表并解码为行数组 |
+| `Set<Row>().Where(条件).ToList(vRows, stError)` | 按条件查询并解码为行数组；省略 `Where` 查询整表 |
+| `SelectAll(vRows, stError)` | 兼容入口，通过同一查询路径读取整表 |
 | `Update(stRow, stError, 成员...)` | 按主键更新，不传成员改全部非主键列 |
 | `Delete(stRow, stError)` | 按主键删除 |
 
@@ -59,9 +60,61 @@ if (iStatus != OI_OK)
 
 列类型按字段类型推导，`[dbtype]` 可以换字节和文本列的类型，见 [模块和协议](module.md)。表的默认字符集是 `utf8mb4`。
 
-JOIN、任意条件、范围查询和跨表操作不在这层，调用方用 `Pick` 或带参数的 SQL，表名用 `QuoteName` 加反引号前先自己校验。协议导出的逐表 SQL 可处理新增列和索引；手工 SQL 的执行仍由调用方负责。
+JOIN、跨表操作和本节条件无法表达的复杂查询使用 `Pick` 或下文的参数化 SQL；表名用 `QuoteName` 加反引号前先自己校验。协议导出的逐表 SQL 可处理新增列和索引；手工 SQL 的执行仍由调用方负责。
 
 旧版先构造语句再调用的代码，可迁移到这些 `Client` 成员；复杂查询仍使用下文的参数化 SQL。
+
+## 条件查询：从 LINQ 到单表查询
+
+EF Core 用 LINQ 组合强类型查询，再由数据库提供程序转换并执行；`Where` 只构建查询，`ToListAsync` 执行查询。参见 [EF Core 查询数据](https://learn.microsoft.com/ef/core/querying/) 和 [异步查询](https://learn.microsoft.com/en-us/ef/core/miscellaneous/async)。本项目沿用这种组合思路，提供面向协议行的单表查询。
+
+例如查询 ID 不小于 1 且名字为 `a` 或 `b` 的行，EF Core 可以写为：
+
+```csharp
+var baseQuery = context.Set<Row>();
+var rows = await baseQuery
+    .Where(row => row.Id >= 1)
+    .Where(row => row.Name == "a" || row.Name == "b")
+    .ToListAsync();
+```
+
+本项目对应的写法：
+
+```cpp
+#include "oi_db_table.h"
+
+using OI::Db::Cond;
+auto stBase = stMysql.Set<Row>();
+std::vector<Row> vRows;
+OI::Db::Error stError;
+const int32_t iStatus = co_await stBase
+    .Where(Cond(&Row::iId) >= 1)
+    .Where((Cond(&Row::sName) == "a") || (Cond(&Row::sName) == "b"))
+    .ToList(vRows, stError);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+```
+
+`Set<Row>()` 默认使用协议行的表名，也可用 `Set<Row>("physical_table")` 指定物理表。
+
+`Cond` 用数据库字段的成员指针和比较值构造条件。数值支持最多 64 位整数、`float` 和 `double`；按右侧值编码，保留其数值范围，不先窄化为字段类型。PB 和 JSON 等非数值字段使用该字段已有的编码规则。条件持有自己的参数值，业务值通过绑定传给数据库。
+
+条件支持 `==`、`!=`、`<`、`<=`、`>`、`>=`，以及 `&&`、`||` 组合；组合比较时按示例加括号。多次 `Where` 的条件按 AND 连接。每次 `Where` 返回独立的新查询，因此可以保存基础查询并按需赋值追加筛选：
+
+```cpp
+auto stQuery = stMysql.Set<Row>();
+if (bFilterName)
+{
+    stQuery = stQuery.Where(Cond(&Row::sName) == sName);
+}
+const int32_t iStatus = co_await stQuery.ToList(vRows, stError);
+```
+
+构造查询和调用 `Where` 不执行数据库操作。调用 `ToList` 时开始执行，`co_await` 取得状态码。没有匹配行时成功并得到空数组，失败时保留原输出。输出数组和 `Error` 必须存活到任务真正结束。
+
+`SelectAll` 保持兼容并使用相同的查询路径。按主键读取仍用 `Select`，写入仍用上表的接口。
 
 ## 协议索引与逐表 SQL
 

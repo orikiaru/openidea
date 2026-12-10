@@ -1,12 +1,11 @@
 #pragma once
-#include "oi_db_row.h"
-#include "oi_db_driver.h"
+#include "oi_db_query.h"
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 // 按标了 db 的 rpcdata 生成单表语句：建表、整行写入、按主键读、改、删。
-// 客户端执行常规单表操作；JOIN、任意条件、跨表和 ALTER 可直接传 SQL。
+// 客户端执行常规单表操作；JOIN、跨表和 ALTER 可直接传 SQL。
 // 失败都返回 OI_ERR_INVALID_ARGUMENT，stBoundSql 不变。
 namespace OI::Db
 {
@@ -57,29 +56,6 @@ bool DescribeStatementRow(const C& stRow, std::vector<ColumnSpec>& vColumns, boo
 		return false;
 	}
 	return true;
-}
-
-// 表名由调用方给，拼进 SQL 前只认字母、数字、下划线，最长 64。
-inline bool ValidTableName(const std::string& sTable)
-{
-	if (sTable.empty() || sTable.size() > 64)
-	{
-		return false;
-	}
-	for (const char iChar : sTable)
-	{
-		const bool bWord = (iChar >= 'a' && iChar <= 'z') || (iChar >= 'A' && iChar <= 'Z') || (iChar >= '0' && iChar <= '9') || iChar == '_';
-		if (!bWord)
-		{
-			return false;
-		}
-	}
-	return true;
-}
-
-inline std::string QuoteName(const std::string& sName)
-{
-	return "`" + sName + "`";
 }
 
 // 主键条件 "`a`=? AND `b`=?" 和对应参数。没有 [dbkey] 字段返回 false。
@@ -497,30 +473,6 @@ OI::Coro::TaskResult<int32_t> Client::Delete(const std::string& sTable, const st
 	return WriteTable(sTable, vRows, stError, BuildDeleteByKey<C>);
 }
 
-template <typename C>
-OI::Coro::TaskResult<int32_t> Client::SelectAllRows(Client stClient, std::string sTable, std::vector<C>& vRows, Error& stError)
-{
-	if (!ValidTableName(sTable))
-	{
-		stError = {};
-		stError.sStage = "build_statement";
-		co_return OI_ERR_INVALID_ARGUMENT;
-	}
-	std::string sSql = std::string("SELECT ") + C::DbColumnList() + " FROM " + QuoteName(sTable);
-	Result stResult;
-	const int32_t iCode = co_await stClient.Call(std::move(sSql), {}, stResult, stError);
-	if (iCode != OI_OK)
-	{
-		co_return iCode;
-	}
-	const int32_t iRead = FromRows(stResult, vRows);
-	if (iRead != OI_OK)
-	{
-		stError.sStage = "decode_row";
-	}
-	co_return iRead;
-}
-
 template <typename C, typename... M>
 OI::Coro::TaskResult<int32_t> Client::SelectByKey(Client stClient, std::string sTable, C& stRow, Error& stError, M C::*... pMembers)
 {
@@ -597,6 +549,6 @@ OI::Coro::TaskResult<int32_t> Client::Select(const std::string& sTable, std::vec
 template <typename C>
 OI::Coro::TaskResult<int32_t> Client::SelectAll(const std::string& sTable, std::vector<C>& vRows, Error& stError) const
 {
-	return SelectAllRows(*this, sTable, vRows, stError);
+	return Set<C>(sTable).ToList(vRows, stError);
 }
 }
