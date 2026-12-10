@@ -960,10 +960,15 @@ OI::Coro::Task TestDb::Run()
 		const std::string sTable = "oi_db_reg_" + std::to_string(stRandom()) + "_" + std::to_string(stRandom());
 		const std::string sQuotedTable = "`" + sTable + "`";
 		bool bTableCreated = false;
-		OI::Db::Client stMysql(OI::Mysql::MakeDriver(stConfig), 1);
+		const auto pQueryDriver = OI::Mysql::MakeDriver(stConfig);
+		OI::Db::Client stMysql(pQueryDriver, 1);
 		OI::Mysql::Config stLimitedConfig = stConfig;
 		stLimitedConfig.iMaxResultBytes = 1;
 		OI::Db::Client stLimited(OI::Mysql::MakeDriver(stLimitedConfig), 1);
+		auto stPageConfig = stConfig;
+		stPageConfig.iMaxRows = 2;
+		stPageConfig.iMaxResultBytes = 32768;
+		OI::Db::Client stSmall(OI::Mysql::MakeDriver(stPageConfig), 1);
 		try
 		{
 			const std::string sRepeatedId = "SELECT CONNECTION_ID() AS id";
@@ -1155,6 +1160,7 @@ OI::Coro::Task TestDb::Run()
 				++iBad;
 			}
 			iBad += co_await CheckMysqlRows(stMysql, sTable, stConfig.sDatabase);
+			iBad += co_await CheckQueryFixture(stMysql, stSmall, pQueryDriver, sTable + "_query");
 			iBad += co_await CheckDbErrors(stMysql, stConfig);
 		}
 		catch (const std::exception&)
@@ -1164,6 +1170,8 @@ OI::Coro::Task TestDb::Run()
 		}
 		try
 		{
+			iStatus = co_await stSmall.Close();
+			Expect(iBad, iStatus == OI_OK, "query budget client closed");
 			iStatus = co_await stLimited.Close();
 			if (iStatus != OI_OK)
 			{

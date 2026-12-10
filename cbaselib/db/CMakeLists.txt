@@ -1,4 +1,4 @@
-set(OI_DB_SOURCES src/oi_db.cpp)
+set(OI_DB_SOURCES src/oi_db.cpp src/oi_db_query.cpp)
 if(OI_ENABLE_MYSQL)
 	find_path(OI_MYSQL_INCLUDE_DIR NAMES mysql.h PATH_SUFFIXES mysql mariadb)
 	find_library(OI_MYSQL_LIBRARY NAMES mysqlclient libmysql mariadb libmariadb)

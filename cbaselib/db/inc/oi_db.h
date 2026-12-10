@@ -282,6 +282,8 @@ class TableQuery;
 
 class Client
 {
+	template <typename C>
+	friend class TableQuery;
 	struct State;
 	std::shared_ptr<State> m_pState;
 
@@ -298,6 +300,7 @@ class Client
 	template <typename T>
 	static OI::Coro::TaskResult<int32_t> ReadScalar(Client stClient, std::string sSql, std::vector<Parameter> vParameters, T& stValue, Error& stError);
 	static OI::Coro::TaskResult<int32_t> BuildStatus(int32_t iCode, Error& stError);
+	static OI::Coro::TaskResult<int32_t> ReadyStatus(int32_t iCode);
 	static OI::Coro::TaskResult<int32_t> ExecuteWrite(Client stClient, BoundSql stBoundSql, Error& stError);
 	static OI::Coro::TaskResult<int32_t> ExecuteTableBatch(Client stClient, Batch stBatch, Error& stError);
 

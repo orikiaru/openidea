@@ -40,7 +40,7 @@ Redis 迟到回包检查保留客户端 2 秒截止时间及上游 3 秒 BLPOP�
 
 `redis-silent-upstream` 使用真实 Redis 单连接 `BLPOP 0`，观察阻塞客户端并验证原请求超时、配对项清空、旧上游连接消失，后续 INCR 恰执行一次；另核对共享连接仍有活请求时保留该请求，以及下游因额度停读后断连时通过背压超时释放上游、后续写入恰执行一次。
 
-`test_matrix.py --case all` 自动使用 CMake `--clean-first`；定向用 `--clean-build` 可主动清理后编译。`parallel_matrix.py` 的各隔离路始终传 `--clean-build`，同步时 Windows 强制重拷相同时间戳文件，WSL 通过校验和检测内容变化。两种入口的 `--define` 均传给对应平台。`python tools/run_regressions.py --list-cases` 无需启动服务即可列出全量和定向用例及其分类。测试用例名接受 `test-` 前缀，例如 `--case test-log-rotation` 和原有 `--case log-rotation` 等价，旧调用保持可用。
+`test_matrix.py --case all` 自动使用 CMake `--clean-first`；定向用 `--clean-build` 可主动清理后编译。 跨源码快照复用外置构建目录做定向验收时，须使用 `--clean-build` 或全新的构建目录，并在运行前核对实际产物对应当前源码。远程同步保留源文件 mtime，更新的源码可能比旧对象文件更早；仅检查源码内容或增量构建成功不能证明产物已更新。`parallel_matrix.py` 的各隔离路始终传 `--clean-build`，同步时 Windows 强制重拷相同时间戳文件，WSL 通过校验和检测内容变化。两种入口的 `--define` 均传给对应平台。`python tools/run_regressions.py --list-cases` 无需启动服务即可列出全量和定向用例及其分类。测试用例名接受 `test-` 前缀，例如 `--case test-log-rotation` 和原有 `--case log-rotation` 等价，旧调用保持可用。
 
 只定向运行的入口为 `web-stop`、`mysql`、`registry-static`、`mysql-wake`、`blocking-wake`、`coro`、`empty`、`hold-blocking`、`hold-timer`、`hold-redis`、`clock-forward`、`clock-back`；三个 hold 子场景已包含在完整 hold，clock 注入通过 Linux `--clock-faults` 运行；`web-stop` 是 Windows 慢读停服诊断，运行 control、idle、stop 各两次，不进全量。全量列表从注册表排除这些明确列出的专项生成。
 
@@ -81,9 +81,18 @@ Redis 迟到回包检查保留客户端 2 秒截止时间及上游 3 秒 BLPOP�
 
 协程压力和序列化压力不包含在 `all`。一个月测一次，同一台机器上一次只跑一个，不要并排，它们会占满 CPU。协程压力是 `python3 tools/run_regressions.py --case coro`，开关是 `ipcclient` 的 `[Test] coro`，量级在 `[TestCoro]`，默认 10 万条同时挂起、100 万条创建后立即结束。序列化压力是 `python3 tools/gen_dispatch_bench.py array` 或 `switch`，不进回归进程。程序输出实际 held、wake、done 计数；脚本要求它们分别等于 live、live、churn，工作量和三段单项耗时均大于零，且 bad=0，异常以非零状态退出。结果写进 [lasttesting.md](lasttesting.md)，不要写进本文件。
 
-数据库功能用例 `mysql` 显式运行，不包含在 `all`。标准入口是矩阵参数 `--mysqld <mysqld>`（`tools/test_matrix.py`，或 `tools/parallel_matrix.py` 的 Linux 路）：每种线程模式编译完成后先跑 `<mode>-mysql`，再跑全量，不额外编译。自测默认使用仓库预置的 x64 客户端动态 SDK；MySQL 服务端单独提供。自行接入客户端 SDK 的配置见 [数据库构建与初始化](database.md#构建与初始化)。单独复现仍可直接用 `tools/run_mysql_regression.py`。WSL 的 MySQL 来自 apt 包 `mysql-server-core-8.0`、`mysql-client-core-8.0`、`libmysqlclient-dev`，不起系统服务，`mysqld` 用 `/usr/sbin/mysqld`。需提供可用的客户端库；缺少依赖或配置时记录环境阻塞，不能算通过。Linux 上 `mysqld` 缺 `libaio.so.1` 时，把已有兼容库目录放进 `LD_LIBRARY_PATH`。用例先不连库检查 `DbSample` 的行映射：字段表、按成员指针取列、按列名的参数和单元格、拒绝 NULL 和坏值、生成的建表和增删改查语句逐字比对、坏表名和主键列拒绝、PB 往返和固定小端字节、JSON，输出 `mysql row mapping bad=0`；再用生成的语句建真表，整行写入读回、主键重复拒绝、按成员指针部分更新和部分读取、upsert 已有行和新行、改全部非主键列、按主键删，并用手写 SQL 注入 NULL 和坏 blob 验证读回拒绝，输出 `mysql rows bad=0`；最后是客户端本身的参数、连接复用、会话清理、事务回滚和结果上限，三项都通过才输出 `mysql done bad=0`。
+数据库功能用例 `mysql` 显式运行，不包含在 `all`。矩阵传 `--mysqld <mysqld>`，每种线程模式构建后运行数据库专项；也可用 `tools/run_mysql_regression.py` 单独复现。脚本初始化临时私有 MySQL，运行迁移检查和客户端用例，最后关闭所拥有的服务进程。自测使用仓库预置的 x64 客户端动态 SDK，服务端和命令行客户端需另行提供；外部 SDK 配置见 [数据库构建与初始化](database.md#构建与初始化)。WSL 可使用 apt 的 `mysql-server-core-8.0`、`mysql-client-core-8.0`、`libmysqlclient-dev`，`mysqld` 为 `/usr/sbin/mysqld`；缺 `libaio.so.1` 时将已有兼容库目录加入 `LD_LIBRARY_PATH`。缺依赖、驱动或配置应记录为环境阻塞，不能算通过；端口冲突需换端口重跑并保留失败记录。
 
-MySQL 用例还检查 DECIMAL 转 FLOAT 的中点及其两侧、负数下溢和溢出；生成器回归验证 VARCHAR 长度边界及 VARBINARY 字节范围，真实 MySQL 迁移检查 utf8mb4 VARCHAR(16380) 建表和列属性。
+当前用例的断言索引如下，列出的标记是脚本判定条件，并不表示每个版本或平台已经运行：
+
+- **行映射和解码**：离线核对字段映射、成员选列、参数类型、NULL 和坏值拒绝、PB/JSON 编码及生成 SQL；真库覆盖 29 个持久字段、批量 CRUD、重复键回滚、缺行及坏 blob 失败时输出不变。要求 `mysql cell predicates bad=0`、`mysql row mapping bad=0`、`mysql all field types batch bad=0`、`mysql rows bad=0`。
+- **单表查询与写入**：比较、组合条件、参数所有权、空结果与无效字段；排序、分页、投影、计数、存在性和单行结果的断言，以及有条件更新、删除、受影响行数和独立客户端竞争。独立查询夹具校验数据建立及清理；故障断言覆盖非法成员、重复投影、移动后查询及空客户端句柄、解码失败保留输出；关闭移出后的空客户端也检查已转移连接池仍可用。条件写入检查未过滤、排序分页、主键和非法编码拒绝，并核对竞争结果及无关行保留。要求 `mysql typed query bad=0`、`mysql query operators bad=0`、`mysql query failures bad=0`、`mysql query fixture bad=0`、`mysql query writes bad=0`。私有实例持有真实行锁，正式事务先更新一行，再等待锁超时并回滚；通过独立连接读回两行原值，要求 `mysql query lock timeout=1205`。随后确认两个更新都在等待后释放锁，再核对恰有一个成功转换，要求 `mysql query observed waiters=2`。最后两个事务各先写一行并共同等待第三行的共享锁，再触发真实死锁，检查唯一受害者返回 1213、回滚及最终数据，要求 `mysql query deadlock=1213`。
+- **关联与分组**：内连接和左连接核对多匹配、缺失右侧及空值区别、整行和投影、筛选分页后的结果及跨客户端拒绝；复合键自连接核对两键同时匹配和无效键拒绝。分组核对分页后计数、有符号求和、溢出保留输出和空输入。要求 `mysql query relations bad=0`。
+- **客户端与诊断**：参数、连接复用和清理、事务及结果上限；影响行数不符时回滚并保留输出。原生 FLOAT 位值、DECIMAL 转换边界和异常值单独检查。脚本还检查 SQL、登录及可选端口拒绝的错误阶段、原生码和脱敏。要求 `mysql transaction affected rows bad=0`、`mysql native FLOAT roundtrip bad=0`、`mysql error handling bad=0`、`mysql done bad=0`；TCP 拒绝诊断只在设置 `OI_TEST_DB_REFUSED_PORT` 时检查。私有实例额外要求 `mysql default_table bad=0`。
+- **生成器离线检查**：`tools/test_mysql_export.py` 检查 VARCHAR 边界、PB 定长二进制拒绝、嵌套编码兼容与旧基线、物理表名、版本追加与不兼容变更拒绝，以及无变更重复导出的内容和时间戳。该检查不替代真库迁移。
+- **真库迁移**：`tools/mysql_migration_checks.py` 检查逐版本升级、重复执行、新建库与升级结构一致、索引顺序、联合主键、自增与唯一约束；列、主键、索引漂移及重复数据阻止迁移时核对已有数据和未部分新增的列；还检查 `utf8mb4 VARCHAR(16380)` 和实际交付脚本重复导入。成功输出 `mysql migration PASS`。
+
+上述索引描述当前断言，实际运行结果以测试记录为准。数据库用例需要真实服务；仅有生成器测试或 `all` 通过不能代替四路 MySQL 验证。本轮不验收 MySQL 复制与主从切换、部署环境的 TLS 握手及证书轮换；临时单机实例的结果不能推及这些场景。实际运行结果和环境限制另记 [lasttesting.md](lasttesting.md)。
 
 唤醒专项按完整输出行解析每个必需指标，核对样本数、分位数次序、慢样本数与总和的可行范围，以及串行总耗时和均值（允许 0.001 微秒的打印舍入）；零时长子阶段合法。使用 `--artifacts` 时解析值写入对应用例的 `wake-metrics.json`。默认不设机器延迟阈值；同机对照可设置环境变量 `OI_WAKE_P99_LIMIT_US=指标名=上限`，多个指标用逗号分隔，例如 `native_roundtrip=50,trace_total=100`，上限单位为微秒，超限失败。多线程或未启用分段钩子时不生成分段指标，也不能为不存在的指标设预算。
 

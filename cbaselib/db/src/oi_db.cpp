@@ -539,6 +539,10 @@ Client::Client(std::shared_ptr<Driver> pDriver, size_t iConnectionLimit, OI::Thr
 OI::Coro::TaskResult<int32_t> Client::Close() const
 {
 	auto pState = m_pState;
+	if (!pState)
+	{
+		return ReadyStatus(OI_OK);
+	}
 	pState->StopAccepting();
 	return OI::Coro::RunBlocking(pState->iType, [pState]() -> int32_t
 	{
@@ -548,8 +552,12 @@ OI::Coro::TaskResult<int32_t> Client::Close() const
 
 OI::Coro::TaskResult<int32_t> Client::Call(std::string sSql, std::vector<Parameter> vParameters, Result& stResult, Error& stError) const
 {
-	stError = {};
 	auto pState = m_pState;
+	if (!pState)
+	{
+		return BuildStatus(OI_ERR_INVALID_ARGUMENT, stError);
+	}
+	stError = {};
 	return OI::Coro::RunBlocking(pState->iType, [pState, stBoundSql = BoundSql{std::move(sSql), std::move(vParameters)}, pResult = &stResult, pError = &stError]() -> int32_t
 	{
 		std::vector<Result> vResults;
@@ -564,8 +572,12 @@ OI::Coro::TaskResult<int32_t> Client::Call(std::string sSql, std::vector<Paramet
 
 OI::Coro::TaskResult<int32_t> Client::Transaction(Batch stBatch, std::vector<Result>& vResults, Error& stError) const
 {
-	stError = {};
 	auto pState = m_pState;
+	if (!pState)
+	{
+		return BuildStatus(OI_ERR_INVALID_ARGUMENT, stError);
+	}
+	stError = {};
 	return OI::Coro::RunBlocking(pState->iType, [pState, vStatements = std::move(stBatch.m_vCommands), pResults = &vResults, pError = &stError]() -> int32_t
 	{
 		std::vector<Result> vLocalResults;
@@ -585,6 +597,11 @@ OI::Coro::TaskResult<int32_t> Client::BuildStatus(int32_t iCode, Error& stError)
 	{
 		stError.sStage = "build_statement";
 	}
+	return ReadyStatus(iCode);
+}
+
+OI::Coro::TaskResult<int32_t> Client::ReadyStatus(int32_t iCode)
+{
 	co_return iCode;
 }
 

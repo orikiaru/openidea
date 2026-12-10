@@ -379,6 +379,28 @@ class WakeMetricsChecks(unittest.TestCase):
         with self.assertRaises(AssertionError):
             parse_wake_metrics("\n".join(rows[:-1]), "mysql-wake", False)
 
+class MysqlSectionChecks(unittest.TestCase):
+    def test_missing_duplicate_failed_and_malformed_sections_are_rejected(self):
+        from regression.cases.db import MYSQL_SECTIONS, check_mysql_sections
+        lines = [f"ipcclient-1:mysql {name} bad=0" for name in MYSQL_SECTIONS]
+        base = "\n".join(lines)
+        check_mysql_sections(base, False)
+        lock = "ipcclient-1:mysql query observed waiters=2"
+        timeout = "ipcclient-1:mysql query lock timeout=1205"
+        deadlock = "ipcclient-1:mysql query deadlock=1213"
+        isolated = "\n".join((base, "ipcclient-1:mysql default_table bad=0", lock, timeout, deadlock))
+        check_mysql_sections(isolated, True)
+        marker = "ipcclient-1:mysql query relations bad=0"
+        for invalid in (isolated.replace(marker, ""), isolated + "\n" + marker,
+                        isolated.replace(marker, marker[:-1] + "1"), isolated.replace(marker, marker + "0"),
+                        isolated.replace(lock, ""), isolated.replace(lock, lock[:-1] + "1"),
+                        isolated.replace(timeout, ""), isolated.replace(timeout, timeout[:-1] + "3"),
+                        isolated.replace(deadlock, ""), isolated.replace(deadlock, deadlock[:-1] + "5")):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(AssertionError):
+                    check_mysql_sections(invalid, True)
+
+
 class CoroResultChecks(unittest.TestCase):
     def test_coro_result_counts_and_timing(self):
         from types import SimpleNamespace

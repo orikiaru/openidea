@@ -88,6 +88,29 @@ def parse_wake_metrics(text, case, hooks, budget=""):
     return metrics
 
 
+MYSQL_SECTIONS = (
+    "row mapping", "typed query", "query operators", "query failures", "query writes",
+    "query relations", "query fixture", "transaction affected rows", "native FLOAT roundtrip",
+    "cell predicates", "all field types batch", "error handling", "rows", "done",
+)
+
+
+def check_mysql_sections(text, isolated):
+    expected = {f"mysql {name} bad": "0" for name in MYSQL_SECTIONS}
+    if isolated:
+        expected.update({"mysql default_table bad": "0", "mysql query lock timeout": "1205",
+                         "mysql query observed waiters": "2", "mysql query deadlock": "1213"})
+    observed = {name: [] for name in expected}
+    for line in text.splitlines():
+        line = re.sub(r"^ipcclient-\d+:", "", line)
+        name, separator, value = line.partition("=")
+        if separator and name in observed:
+            observed[name].append(value)
+    for name, value in expected.items():
+        if observed[name] != [value]:
+            raise AssertionError(f"{name}: expected [{value}], saw {observed[name]}")
+
+
 class DbCase(Case):
     def configure(self, ctx, name, text):
         case = ctx.name
@@ -113,15 +136,7 @@ class DbCase(Case):
             if os.environ.get("OI_WAKE_P99_LIMIT_US"):
                 parse_wake_metrics(text, case, hooks, os.environ["OI_WAKE_P99_LIMIT_US"])
         elif case == "mysql":
-            assert "mysql row mapping bad=0" in text
-            assert "mysql typed query bad=0" in text
-            assert "mysql transaction affected rows bad=0" in text
-            assert "mysql native FLOAT roundtrip bad=0" in text
-            assert "mysql cell predicates bad=0" in text
-            if os.environ.get("OI_TEST_MYSQL_ISOLATED") == "1":
-                assert "mysql default_table bad=0" in text
-            assert "mysql all field types batch bad=0" in text
-            assert "mysql error handling bad=0" in text
+            check_mysql_sections(text, os.environ.get("OI_TEST_MYSQL_ISOLATED") == "1")
             assert re.search(r"database failure code=-11 database=\S+ table=<unknown> column=required_id missing", text)
             assert re.search(r"database failure code=-18 database=\S+ stage=prepare native=1054 sqlstate=42S22", text)
             assert re.search(r"database failure code=-3 database=\S+ stage=connect native=1045 sqlstate=28000", text)
@@ -129,8 +144,6 @@ class DbCase(Case):
                 assert re.search(r"database failure code=-3 database=\S+ stage=connect native=200[23] sqlstate=\S+", text)
             assert text.count("database failure code=-1 unexpected exception") == 1
             assert "oi_test_credential" not in text and "oi_private_exception_probe" not in text
-            assert "mysql rows bad=0" in text
-            assert "mysql done bad=0" in text
         return False
 
 CASES = (

@@ -7,6 +7,9 @@ set(MODULE_SRCS
         src/main.cpp
         src/ipcclient.cpp
         src/test_db.cpp
+        src/test_db_query.cpp
+        src/test_db_query_fixture.cpp
+        src/test_db_relations.cpp
         src/wake_bench.cpp
         src/test_board.cpp
         src/test_echo.cpp

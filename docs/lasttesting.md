@@ -2,6 +2,14 @@
 
 全量四组都通过时，改写下面的「全量」，只留最近一次。写明日期、平台、线程模式、通过项数，以及机器的 CPU 型号和实测频率。只跑了部分用例不要写成全量通过。操作步骤仍在 [testing.md](testing.md)。
 
+## 数据库查询与连表专项（2026-12-10）
+
+Windows MSVC 19.41 Release 单线程和多线程的真库 `mysql`、`registry-static`、`mysql-wake` 均通过。结果位于 `.local/query-deadlock-mysql-{mt,st}` 和 `.local/query-deadlock-wake-{mt,st}`。首次构建的 Windows 测试副本遗漏头文件，完整同步后复测通过。
+
+Linux 多线程三项均通过，结果位于 `.local/relations-results/mt`；另在 `lock-repeat-{1,2}` 的两个新库重复验证 1205 锁等待超时、双等待者和 1213 死锁，均通过。Linux 单线程干净重建后，使用新 ELF（Build ID `4e4d6163321ff61b1cdcd04c8489a9f686d96119`）运行三项均通过，结果位于 `.local/relations-results/st-clean`。四路各项新功能分组结果均为 0；1205 锁超时、双等待者及 1213 死锁三个标记在每路各出现一次，Linux 多线程另在两个新库各重复一次。四路测试前后按进程归属清理成功。本记录为数据库专项，不代表全仓矩阵通过。
+
+Linux 单线程首次真库运行出现 SIGSEGV。取证确认远端源码已有空句柄判定，但旧单线程对象、库和测试 ELF 均无 `ReadyStatus`；测试使用的旧 ELF Build ID 为 `ca757534764b2856e130bc1a840bcfdf042497d2`。同步 tar 保留源 mtime，先构建旧版再同步时，新内容可能比已有对象更旧，增量构建沿用旧产物。首次失败及 GDB 证据保留在 `.local/relations-results/st-failed`。
+
 ## 数据库条件查询专项（2026-12-10）
 
 Windows 和 Linux 单线程、多线程四路的 `mysql` 与同一数据库夹具启动的 `registry-static` 均通过。每路均输出 `mysql typed query bad=0`、`mysql done bad=0`、`pool done bad=0`，测试前后按进程归属清理成功。Windows 日志位于 `.local/query-mysql-final-{st,mt}`，Linux 日志位于 `.local/query-linux-results/{st,mt}/mysql`。

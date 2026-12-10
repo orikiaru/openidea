@@ -1,6 +1,6 @@
 # 数据库客户端
 
-数据库接口位于 `OI::Db`，MySQL 驱动位于 `OI::Mysql`。`Client::Call` 和 `Client::Transaction` 返回 `OI::Coro::TaskResult<int32_t>`；在协程中逐条 `co_await` 并检查返回码。底层同步 SDK 在分类阻塞池中执行，等待期间 poll 可继续处理事件。单表筛选见 [条件查询](#条件查询从-linq-到单表查询)。时序见 [单线程](sequence-diagram/single-thread/database.md) 和 [多线程](sequence-diagram/multi-thread/database.md)。
+数据库接口位于 `OI::Db`，MySQL 驱动位于 `OI::Mysql`。`Client::Call` 和 `Client::Transaction` 返回 `OI::Coro::TaskResult<int32_t>`；在协程中逐条 `co_await` 并检查返回码。底层同步 SDK 在分类阻塞池中执行，等待期间 poll 可继续处理事件。单表筛选、关联和分组见 [查询接口](#查询接口从-linq-到关联与分组)。时序见 [单线程](sequence-diagram/single-thread/database.md) 和 [多线程](sequence-diagram/multi-thread/database.md)。
 
 ## 构建与初始化
 
@@ -60,13 +60,15 @@ if (iStatus != OI_OK)
 
 列类型按字段类型推导，`[dbtype]` 可以换字节和文本列的类型，见 [模块和协议](module.md)。表的默认字符集是 `utf8mb4`。
 
-JOIN、跨表操作和本节条件无法表达的复杂查询使用 `Pick` 或下文的参数化 SQL；表名用 `QuoteName` 加反引号前先自己校验。协议导出的逐表 SQL 可处理新增列和索引；手工 SQL 的执行仍由调用方负责。
+本节接口无法表达的复杂查询和跨表写入使用 `Pick` 或下文的参数化 SQL；表名用 `QuoteName` 加反引号前先自己校验。协议导出的逐表 SQL 可处理新增列和索引；手工 SQL 的执行仍由调用方负责。
 
 旧版先构造语句再调用的代码，可迁移到这些 `Client` 成员；复杂查询仍使用下文的参数化 SQL。
 
-## 条件查询：从 LINQ 到单表查询
+<a id="条件查询从-linq-到单表查询"></a>
 
-EF Core 用 LINQ 组合强类型查询，再由数据库提供程序转换并执行；`Where` 只构建查询，`ToListAsync` 执行查询。参见 [EF Core 查询数据](https://learn.microsoft.com/ef/core/querying/) 和 [异步查询](https://learn.microsoft.com/en-us/ef/core/miscellaneous/async)。本项目沿用这种组合思路，提供面向协议行的单表查询。
+## 查询接口：从 LINQ 到关联与分组
+
+EF Core 用 LINQ 组合强类型查询，再由数据库提供程序转换并执行；`Where` 只构建查询，`ToListAsync` 执行查询。参见 [EF Core 查询数据](https://learn.microsoft.com/ef/core/querying/) 和 [异步查询](https://learn.microsoft.com/en-us/ef/core/miscellaneous/async)。本项目沿用这种组合思路，支持协议行筛选、关联和分组。
 
 例如查询 ID 不小于 1 且名字为 `a` 或 `b` 的行，EF Core 可以写为：
 
@@ -115,6 +117,100 @@ const int32_t iStatus = co_await stQuery.ToList(vRows, stError);
 构造查询和调用 `Where` 不执行数据库操作。调用 `ToList` 时开始执行，`co_await` 取得状态码。没有匹配行时成功并得到空数组，失败时保留原输出。输出数组和 `Error` 必须存活到任务真正结束。
 
 `SelectAll` 保持兼容并使用相同的查询路径。按主键读取仍用 `Select`，写入仍用上表的接口。
+
+### 筛选、计数和分页
+
+`Cond(&Row::iId).In(vIds)` 接收同类型值的数组或初始化列表，例如 `Cond(&Row::iId).In({1, 2})`；空集合不匹配任何行。字符串字段可用 `Cond(&Row::sName).StartsWith(sPrefix)` 按字面前缀筛选，前缀中的 SQL 通配符按普通字符处理。
+
+`OrderBy` / `OrderByDescending` 按成员指针设置升序或降序，`ThenBy` / `ThenByDescending` 追加排序字段。`Skip(int32_t)` 跳过行，`Take(int32_t)` 限制行数。分页时应包含能确定稳定顺序的字段，例如主键。连续 `Skip` 和 `Take` 按调用顺序作用于当前结果；`Take` 的非正数得到空结果，`Skip` 的非正数不跳过行。分页之后追加的 `Where` 或排序作用于已分页结果。
+
+列表页面可以先用相同筛选查询总数，再排序、分页并只取所需列：
+
+```cpp
+using OI::Db::Cond;
+auto stFiltered = stMysql.Set<Row>().Where(Cond(&Row::sName).StartsWith(sPrefix));
+OI::Db::Error stError;
+uint64_t iTotal = 0;
+int32_t iStatus = co_await stFiltered.Count(iTotal, stError);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+
+std::vector<std::tuple<int64_t, std::string>> vPage;
+iStatus = co_await stFiltered
+    .OrderBy(&Row::sName)
+    .ThenBy(&Row::iId)
+    .Skip(iOffset)
+    .Take(iPageSize)
+    .Select(&Row::iId, &Row::sName)
+    .ToList(vPage, stError);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+```
+
+示例中的 `Row::iId` 和 `Row::sName` 分别为 `int64_t` 和 `std::string`。单列 `Select(&Row::iId).ToList(vIds, stError)` 使用对应字段类型的数组；单个 `bool` 列输出 `std::vector<int32_t>`，值为 0 或 1。多列输出 `std::vector<std::tuple<字段类型...>>`，顺序与所选成员一致。总数和页面是两次独立查询，数据并发变化时可能不对应同一快照。
+
+`Count(iTotal, stError)` 读取数量，`Any(bExists, stError)` 检查是否存在匹配行。`FirstOrDefault(stRow, stError)` 和 `SingleOrDefault(stRow, stError)` 输出 `std::optional<Row>`；无匹配行时成功并重置输出。`SingleOrDefault` 遇到多行返回 `OI_ERR_EXIST`，错误阶段为 `multiple_rows`，输出保持原值。执行入口均需 `co_await` 并先检查状态码，输出和 `Error` 须存活到任务真正结束。
+
+### 按条件更新和删除
+
+批量条件写入必须显式调用 `Where`。带排序或分页的查询执行写入时返回 `OI_ERR_INVALID_ARGUMENT`，错误阶段为 `build_statement`。空 `In` 集合匹配零行，不会扩大写入范围。`ExecuteUpdate` 从提供的行值中读取所列成员，`ExecuteDelete` 删除匹配行；两者通过 `iAffected` 返回影响行数。
+
+```cpp
+Row stValues{};
+stValues.sName = sNewName;
+uint64_t iAffected = 0;
+OI::Db::Error stError;
+const int32_t iStatus = co_await stMysql.Set<Row>()
+    .Where(Cond(&Row::iId).In(vIds))
+    .ExecuteUpdate(stValues, iAffected, stError, &Row::sName);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+```
+
+删除同样使用带条件的查询：`co_await stMysql.Set<Row>().Where(条件).ExecuteDelete(iAffected, stError)`。操作后检查返回码，再读取影响行数。
+
+### 关联与分组
+
+`Join` 和 `LeftJoin` 按两个数据库字段的相等关系连接查询，连接键须同为数值类型或同为字符串。复合键可将两侧等长、非空的成员指针分别放入 `std::make_tuple(...)`，对应位置逐项相等并以 AND 连接；任一成员无效时整条查询失败。两侧查询须来自同一个 `Client` 或其副本；两侧各自的筛选和分页在连接前生效。以下假设 `Account::iId` 和 `Order::iAccountId` 为 `int64_t`，名称为 `std::string`：
+
+```cpp
+auto stAccounts = stMysql.Set<Account>().Where(Cond(&Account::iId) >= 1);
+auto stOrders = stMysql.Set<Order>().Where(Cond(&Order::iAccountId) >= 1);
+std::vector<std::pair<std::string, std::optional<int64_t>>> vJoined;
+OI::Db::Error stError;
+const int32_t iStatus = co_await stAccounts
+    .LeftJoin(stOrders, &Account::iId, &Order::iAccountId)
+    .Select(&Account::sName, &Order::iAccountId)
+    .ToList(vJoined, stError);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+```
+
+不调用 `Select` 时，内连接输出 `std::pair<左行, 右行>`，左连接输出 `std::pair<左行, std::optional<右行>>`，右侧没有匹配时为空。投影可像上例每侧各选一列，也可用 `Select(std::make_tuple(左侧成员...), std::make_tuple(右侧成员...))` 分别选择多列；每侧单列是字段值，多列是对应字段类型的 `std::tuple`。左连接的右侧投影仍是 `std::optional`。
+
+`GroupBy` 按一个字段分组，`Count` 返回组键与 `uint64_t` 数量，`Sum` 返回组键与总和。例如按账户 ID 统计订单数：
+
+```cpp
+std::vector<std::pair<int64_t, uint64_t>> vCounts;
+OI::Db::Error stError;
+const int32_t iStatus = co_await stMysql.Set<Order>()
+    .GroupBy(&Order::iAccountId)
+    .Count(vCounts, stError);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+```
+
+`Sum(&Order::iAmount, vSums, stError)` 对数值字段求和：有符号整数结果为 `int64_t`，无符号整数和 `bool` 为 `uint64_t`，浮点数为 `double`。总和超出对应结果类型可解码范围时返回解码错误，原输出保持不变。空输入没有分组，成功返回空数组。关联与分组结果没有默认顺序；调用前的分页应使用稳定排序。执行后先检查返回码，失败保留原输出。
 
 ## 协议索引与逐表 SQL
 

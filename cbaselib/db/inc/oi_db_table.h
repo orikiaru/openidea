@@ -93,30 +93,6 @@ inline const ColumnSpec* FindColumn(const std::vector<ColumnSpec>& vColumns, con
 	return nullptr;
 }
 
-template <typename C, typename M>
-bool AppendPickedName(std::vector<std::string>& vNames, M C::*pMember)
-{
-	const Field<C>* pField = FindField(pMember);
-	if (!pField)
-	{
-		return false;
-	}
-	const std::string sName = pField->pColumn;
-	if (std::find(vNames.begin(), vNames.end(), sName) != vNames.end())
-	{
-		return false;
-	}
-	vNames.push_back(sName);
-	return true;
-}
-
-// 成员指针换成列名，按传入顺序。不是数据库字段或重复时返回 false。
-template <typename C, typename... M>
-bool PickedNames(std::vector<std::string>& vNames, M C::*... pMembers)
-{
-	return (AppendPickedName(vNames, pMembers) && ...);
-}
-
 // CREATE TABLE IF NOT EXISTS，列都是 NOT NULL，主键是全部 [dbkey] 字段。没有主键时失败。
 template <typename C>
 int32_t BuildCreateTable(const std::string& sTable, BoundSql& stBoundSql)

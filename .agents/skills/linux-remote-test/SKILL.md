@@ -48,6 +48,8 @@ python tools/sync_linux_remote.py --role all
 
 脚本会读 `.local/linux-hosts.json`，打 tar（含 `.git`，排除 `.local`、`build-win`、`build-clangd*`、`deploy/bin`、`.vs`、`__pycache__`），公钥 `scp` 后在远端解到临时目录再原子替换 `source`（默认 `$HOME/openidea`）。远端已有 `test_matrix.py` 或 `run_regressions.py` 时默认不同步、也不要再开矩阵。不要删除 `$HOME/opt`、已有 Redis/CMake 安装，或 `$HOME/openidea-test-results`。单测：`python tools/test_sync_linux_remote.py`。
 
+跨源码快照复用外置构建目录做定向验收时，使用 `test_matrix.py --clean-build` 或全新的构建目录，并在运行前核对实际测试产物对应当前源码。同步 tar 保留源文件 mtime，新内容可能比已有对象文件旧；源码内容已更新和增量构建成功都不足以证明产物已更新。必要时核对对象、库和可执行文件的符号及 Build ID，保留旧产物与失败证据。
+
 ## 远程预检
 
 在将要跑矩阵的同一个 shell 里确认：

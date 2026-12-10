@@ -83,7 +83,7 @@ def main():
                           "pid-file=" + quoted_path(root / "mysqld.pid") + "\n" +
                           "log-error=" + quoted_path(log) + "\n" +
                           "secure-file-priv=" + quoted_path(files) + "\n" +
-                          "mysqlx=0\nbind-address=127.0.0.1\nport=" + str(port) + "\n", encoding="utf-8")
+                          "mysqlx=0\nperformance_schema=ON\nbind-address=127.0.0.1\nport=" + str(port) + "\n", encoding="utf-8")
         server_args = [str(mysqld), "--defaults-file=" + str(config)]
         if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() == 0:
             server_args.append("--user=root")
