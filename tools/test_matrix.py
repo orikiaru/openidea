@@ -326,6 +326,10 @@ def main():
             if run(mode + "-configure", mode_configure + flags) or run(mode + "-build", mode_build_command):
                 failed = True
                 break
+            if args.case == "all":
+                link_build = [cmake, "--build", mode_build, "--config", "Release", "--target", "db_link_test"]
+                link_binary = binary / ("db_link_test.exe" if WINDOWS else "db_link_test")
+                failed |= bool(run(mode + "-db-link-build", link_build) or run(mode + "-db-link", [link_binary]))
             failed |= bool(run(mode + "-config-arguments", [sys.executable, ROOT / "tools/test_config_arguments.py",
                                                                "--bin-dir", binary]))
             if mode == "mt":

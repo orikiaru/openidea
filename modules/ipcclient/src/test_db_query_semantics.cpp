@@ -144,6 +144,29 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckVersionedUpdate(OI::Db::Client& stMys
 	iCode = co_await stObserver.Select(sTable, stSaved, stError, &Row::sName, &Row::iCount);
 	Expect(iBad, iCode == OI_OK && stSaved.sName == "winner" && stSaved.iCount == 8, "conflict rolls back the earlier successful update in the same transaction");
 
+	stSaved.sName = "batch winner";
+	OI::Db::BoundSql stBatchUpdate;
+	iCode = OI::Db::BuildVersionedUpdate(sTable, stSaved, stBatchUpdate, &Row::iCount, &Row::sName);
+	Expect(iBad, iCode == OI_OK && stBatchUpdate.stExpectedAffected == 1, "build batch write for the current version");
+	OI::Db::Batch stConflictBatch;
+	stConflictBatch.Add(stBatchUpdate);
+	stConflictBatch.Add(stSql); // The original write still expects version seven.
+	std::vector<OI::Db::Result> vBatchResults(1);
+	vBatchResults.front().iAffected = 77;
+	iCode = co_await stMysql.Transaction(std::move(stConflictBatch), vBatchResults, stError);
+	Expect(iBad, iCode == OI_ERR_DB_AFFECTED_ROWS && stError.sStage == "affected_rows" && stError.sMessage == "statement=2 expected=1 actual=0",
+	    "batch reports the stale second statement after the first write succeeds");
+	Expect(iBad, vBatchResults.size() == 1 && vBatchResults.front().iAffected == 77, "failed batch preserves caller results");
+	iCode = co_await stObserver.Select(sTable, stSaved, stError, &Row::sName, &Row::iCount);
+	Expect(iBad, iCode == OI_OK && stSaved.sName == "winner" && stSaved.iCount == 8, "independent reader sees the first batch write rolled back");
+
+	OI::Db::Batch stRetryBatch;
+	stRetryBatch.Add(std::move(stBatchUpdate));
+	iCode = co_await stMysql.Transaction(std::move(stRetryBatch), vBatchResults, stError);
+	Expect(iBad, iCode == OI_OK && vBatchResults.size() == 1 && vBatchResults.front().iAffected == 1, "same current-version write can commit after rollback");
+	iCode = co_await stObserver.Select(sTable, stSaved, stError, &Row::sName, &Row::iCount);
+	Expect(iBad, iCode == OI_OK && stSaved.sName == "batch winner" && stSaved.iCount == 9, "independent reader sees the committed name and one version increment");
+
 	auto stAtLimit = stSaved;
 	stAtLimit.iCount = (std::numeric_limits<uint32_t>::max)();
 	iCode = OI::Db::BuildVersionedUpdate(sTable, stAtLimit, stSql, &Row::iCount, &Row::sName);

@@ -28,3 +28,8 @@ target_compile_options(${LIBRARY} PUBLIC ${_CXX_OPTION_})
 target_compile_options(${LIBRARY_M} PUBLIC ${_CXX_OPTION_})
 
 target_compile_definitions(${LIBRARY} PUBLIC _SINGLE_THREAD_)
+
+target_link_libraries(${LIBRARY} PRIVATE net_static timer_static logger_static)
+target_link_libraries(${LIBRARY_M} PRIVATE net_m_static timer_m_static logger_m_static)
+# proto 的注册客户端可能在第二轮才被拉入，仍需回到 base 解析服务表。
+set_target_properties(${LIBRARY} ${LIBRARY_M} PROPERTIES LINK_INTERFACE_MULTIPLICITY 3)

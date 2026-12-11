@@ -25,3 +25,6 @@ target_compile_options(${LIBRARY} PUBLIC ${_CXX_OPTION_})
 target_compile_options(${LIBRARY_M} PUBLIC ${_CXX_OPTION_})
 
 target_compile_definitions(${LIBRARY} PUBLIC _SINGLE_THREAD_)
+
+target_link_libraries(${LIBRARY} PRIVATE base_static net_static)
+target_link_libraries(${LIBRARY_M} PRIVATE base_m_static net_m_static)

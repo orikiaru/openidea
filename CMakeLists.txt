@@ -54,6 +54,13 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${DEPOLY_PATH}/bin)
 set(LIBRARY_OUTPUT_PATH ${DEPOLY_PATH}/path)
 oi_add_framework_programs("${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 
+add_executable(db_link_test EXCLUDE_FROM_ALL cbaselib/db/tests/db_link_test.cpp)
+if(OI_IPC_SINGLE_THREAD)
+    target_link_libraries(db_link_test PRIVATE db_static)
+else()
+    target_link_libraries(db_link_test PRIVATE db_m_static)
+endif()
+
 # 模块名单由 module.proto 生成。
 foreach(_mod IN LISTS OI_MODULES)
     add_subdirectory("${MODULES_PATH}/${_mod}")

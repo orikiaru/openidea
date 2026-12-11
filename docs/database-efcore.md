@@ -39,7 +39,7 @@ const int32_t iCode = co_await stFlags.ToList(vFlags, stError);
 | `Client::BeginTransaction` | `BeginTransactionAsync` | 开启一个独占连接的显式事务。公开入口没有隔离级别参数。 |
 | `Client::Transaction` | 显式事务中的多步命令 | 执行预先收集的批次，依次返回结果。事务上下文复用已有事务；单步失败进入回滚路径。 |
 | `Client::Close` | 释放上下文或连接资源的部分用途 | 停止连接池接纳新请求并安排清理空闲连接。调用方需先等待在途工作；事务上下文不能关闭所属连接池。 |
-| `Batch::Add` | 登记待执行事务步骤 | 保存 SQL 与参数，本步允许影响零行。提交整批时才执行。 |
+| `Batch::Add` | 登记待执行事务步骤 | 原始 SQL 与参数允许影响零行；整体传入 `BoundSql` 时保留其影响行数预期。提交整批时才执行。 |
 | `Batch::AddExpectAffected` | 带业务前置条件的事务步骤 | 登记期望行数，执行不符返回 `OI_ERR_DB_AFFECTED_ROWS` 并尝试回滚；检查 MySQL 实际变更行数。 |
 | `Transaction::Context` | 在已有事务上操作 | 返回借用当前事务的客户端。复制客户端不会延长事务所有者寿命。 |
 | `Transaction::Set` | 事务内的 `DbSet` 查询 | 构造绑定到该事务的表查询。事务结束后执行会报关闭。 |
@@ -130,7 +130,7 @@ const int32_t iCode = co_await stFlags.ToList(vFlags, stError);
 | `BuildUpsert` | 构造 MySQL `ON DUPLICATE KEY UPDATE`，冲突目标由数据库唯一键决定。 |
 | `BuildSelectByKey` | 构造按主键取整行或指定成员的 SELECT。 |
 | `BuildUpdateByKey` | 构造按键更新，省略成员时写所有非键列。 |
-| `BuildVersionedUpdate` | 构造带旧版本比较和原子递增的 UPDATE，并保留预期影响一行的元数据。 |
+| `BuildVersionedUpdate` | 构造带旧版本比较和原子递增的 UPDATE，整体传给 `Batch::Add` 可保留预期影响一行的元数据。 |
 | `BuildDeleteByKey` | 构造按全部主键列删除的一条语句。 |
 | `BoundSql::ToMySqlScript` | EF 的 `ToQueryString` 提供诊断文本；这里输出含实值的可执行 MySQL PREPARE/EXECUTE 脚本。单独回放版本更新时可观察 0/1 行，C++ 冲突状态由执行层检查。 |
 

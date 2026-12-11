@@ -269,6 +269,11 @@ Batch& Batch::operator=(Batch&&) noexcept = default;
 Batch::Batch(const Batch&) = default;
 Batch& Batch::operator=(const Batch&) = default;
 
+void Batch::Add(BoundSql stSql)
+{
+	m_vCommands.push_back(std::move(stSql));
+}
+
 void Batch::Add(std::string sSql, std::vector<Parameter> vParameters)
 {
 	m_vCommands.push_back({std::move(sSql), std::move(vParameters)});

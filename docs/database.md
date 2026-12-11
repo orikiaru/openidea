@@ -99,7 +99,7 @@ if (iStatus != OI_OK)
 
 OI::Db::Batch stBatch;
 stBatch.AddExpectAffected(1, std::move(stUpdate.sSql), std::move(stUpdate.vParameters));
-stBatch.Add(std::move(stInsert.sSql), std::move(stInsert.vParameters));
+stBatch.Add(std::move(stInsert));
 std::vector<OI::Db::Result> vResults;
 OI::Db::Error stError;
 iStatus = co_await stMysql.Transaction(std::move(stBatch), vResults, stError);
@@ -111,7 +111,7 @@ if (iStatus != OI_OK)
 
 这些构造入口还包括 `BuildSelectByKey`、`BuildDeleteByKey` 和 `BuildUpsert`，均接收显式表名。构造失败时语句输出不变。业务要求恰好影响一行时用 `AddExpectAffected`。更新匹配到一行却未改变值时，MySQL 的实际影响行数可能为零。清理允许零到多行时用 `Add`。普通插入遇到重复键返回 `OI_ERR_EXIST`。事务成功后结果按语句顺序输出，语句失败或行数不符则停止并尝试回滚，保留原输出。提交失败时结果可能不确定，详见[事务](#事务)。
 
-条件查询、投影和条件删除可导出 `BoundSql`，并将 SQL 与绑定参数加入 `Batch`。需要先读再决定写入时可使用下文显式事务；事先确定的命令可用 `Batch`。锁定读取、带资格校验的 `INSERT ... SELECT` 或多表删除可使用参数化 SQL。
+条件查询、投影和条件删除可导出 `BoundSql`，并整体加入 `Batch`，保留语句携带的影响行数预期。需要先读再决定写入时可使用下文显式事务；事先确定的命令可用 `Batch`。锁定读取、带资格校验的 `INSERT ... SELECT` 或多表删除可使用参数化 SQL。
 
 <a id="条件查询从-linq-到单表查询"></a>
 
@@ -218,7 +218,7 @@ if (iStatus != OI_OK)
 
 ### 导出 SQL 与参数
 
-单表、投影及关联查询的 `ToSql()` 返回独立持有 SQL 和参数的 `BoundSql`；读取 `sSql` 和 `vParameters` 可用于核对，或通过 `stBatch.Add(stSql.sSql, stSql.vParameters)` 加入 `Batch`。单表计数和存在性分别使用 `ToCountSql()`、`ToAnySql()`；分组使用 `ToCountSql()`、`ToSumSql(成员)`；条件写入使用 `ToUpdateSql(更新值或 UpdateSet)` 和 `ToDeleteSql()`。首条与唯一记录检查的 SQL 分别用 `Take(1).ToSql()`、`Take(2).ToSql()` 导出；后者只生成读取两行的 SQL，多行判定仍由调用方执行。无效查询计划导出的 `sSql` 为空，不应执行。
+单表、投影及关联查询的 `ToSql()` 返回独立持有 SQL 和参数的 `BoundSql`；读取 `sSql` 和 `vParameters` 可用于核对；通过 `stBatch.Add(stSql)` 或 `stBatch.Add(std::move(stSql))` 整体加入 `Batch` 可保留影响行数预期。单表计数和存在性分别使用 `ToCountSql()`、`ToAnySql()`；分组使用 `ToCountSql()`、`ToSumSql(成员)`；条件写入使用 `ToUpdateSql(更新值或 UpdateSet)` 和 `ToDeleteSql()`。首条与唯一记录检查的 SQL 分别用 `Take(1).ToSql()`、`Take(2).ToSql()` 导出；后者只生成读取两行的 SQL，多行判定仍由调用方执行。无效查询计划导出的 `sSql` 为空，不应执行。
 
 ```cpp
 const auto stSql = stMysql.Set<Row>().Where(OI::Db::Cond(&Row::iId) == iId).ToSql();
@@ -271,7 +271,7 @@ if (iStatus != OI_OK)
 
 ### 版本条件更新
 
-`UpdateVersioned` 按主键和行中原版本匹配，更新指定成员并在数据库中将版本加一。版本字段须是非 `bool` 整数字段、不能是主键或显式更新成员，且原值不能为类型最大值；不指定成员时更新其他可更新字段。成功后调用方须重新读取或自行维护新版本。并发修改同一行的所有写入方都需要递增版本；普通更新和直接 SQL 可以绕过这项约定。旧版本或已删除的行匹配零行，返回 `OI_ERR_DB_AFFECTED_ROWS`，`Error` 阶段为 `affected_rows`；两者不能仅凭该错误区分。事务内发生此错误会走事务失败回滚路径，撤销事务内此前成功的写入。`BuildVersionedUpdate` 可仅构造带预期影响一行的 SQL，不执行。
+`UpdateVersioned` 按主键和行中原版本匹配，更新指定成员并在数据库中将版本加一。版本字段须是非 `bool` 整数字段、不能是主键或显式更新成员，且原值不能为类型最大值；不指定成员时更新其他可更新字段。成功后调用方须重新读取或自行维护新版本。并发修改同一行的所有写入方都需要递增版本；普通更新和直接 SQL 可以绕过这项约定。旧版本或已删除的行匹配零行，返回 `OI_ERR_DB_AFFECTED_ROWS`，`Error` 阶段为 `affected_rows`；两者不能仅凭该错误区分。事务内发生此错误会走事务失败回滚路径，撤销事务内此前成功的写入。`BuildVersionedUpdate` 可仅构造带预期影响一行的 `BoundSql`，不执行；整体传给 `Batch::Add` 可保留该预期，冲突时同样触发回滚。
 
 ```cpp
 // stRow 已按主键读取，iVersion 是读取时的版本。
@@ -436,7 +436,7 @@ co_return co_await stTx.Commit(stError);
 
 事务持有一条连接直到提交、回滚或析构清理；事务上下文及从它创建的查询不能用于下一次事务。各次操作依次等待完成，不要并发使用同一个事务；并发操作返回 `OI_ERR_BUSY`。驱动执行失败会尝试回滚并关闭事务，提交失败可能结果不确定，不自动重试。构造、解码、业务校验或异常失败时调用方应停止并回滚，不要忽略错误后提交；对象离开作用域后会安排回滚清理；若后台清理调度被拒绝或抛异常，则按连接池既有规则在当前线程同步兜底，可能阻塞。Begin 或 Commit 等操作已经发起后，不能靠销毁事务对象取消已经进入驱动的操作；应等待其完成后再销毁，避免提交结果不确定。`Close` 停止连接池接纳新连接并清理空闲连接，不等待已借出的事务连接；已经取得连接的事务仍须自行等待操作并提交或回滚，归还时连接不会再进入已关闭的池。输出和错误对象须存活到操作真正结束，不能跨操作并发共用。事务仅支持事务表上的 DML 和读取，不支持 DDL、存储过程或隐式提交语句。
 
-用 `OI::Db::Batch stBatch`，逐条 `stBatch.Add(sSql, vParameters)`，再 `co_await stClient.Transaction(std::move(stBatch), vResults, stError)`。整组在同一条借用连接上按顺序执行，成功后结果按语句顺序返回；失败时尝试回滚，连接是否可复用取决于回滚和连接状态。事务仅支持事务表上的 DML 和读取；不要放入 DDL、事务控制、存储过程或会隐式提交的语句，不承诺 DDL 能回滚。提交失败可能存在结果不确定性，应用应按业务需要处理，不自动重试写入。
+用 `OI::Db::Batch stBatch`，逐条传入构造好的 `BoundSql`（`stBatch.Add(stSql)` 或 `stBatch.Add(std::move(stSql))`），原始 SQL 与参数也可用 `stBatch.Add(sSql, vParameters)`，再 `co_await stClient.Transaction(std::move(stBatch), vResults, stError)`。整组在同一条借用连接上按顺序执行，成功后结果按语句顺序返回；失败时尝试回滚，连接是否可复用取决于回滚和连接状态。事务仅支持事务表上的 DML 和读取；不要放入 DDL、事务控制、存储过程或会隐式提交的语句，不承诺 DDL 能回滚。提交失败可能存在结果不确定性，应用应按业务需要处理，不自动重试写入。
 
 需要检查某条语句的影响行数时，用 `stBatch.AddExpectAffected(iExpected, sSql, vParameters)`。实际影响行数不等于预期时停止执行并尝试回滚，返回 `OI_ERR_DB_AFFECTED_ROWS`，结果输出保持原值；错误详情包含语句序号、预期和实际行数。行数使用 SQL 驱动返回的真实影响行数语义，更新匹配到但未改变的行不应假定为已影响。
 

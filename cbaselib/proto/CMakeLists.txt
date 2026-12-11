@@ -27,5 +27,5 @@ target_compile_options(${LIBRARY_M} PUBLIC ${_CXX_OPTION_})
 
 target_compile_definitions(${LIBRARY} PUBLIC _SINGLE_THREAD_)
 
-target_link_libraries(${LIBRARY} PRIVATE jsoncpp_static)
-target_link_libraries(${LIBRARY_M} PRIVATE jsoncpp_static)
+target_link_libraries(${LIBRARY} PRIVATE jsoncpp_static base_static net_static timer_static logger_static)
+target_link_libraries(${LIBRARY_M} PRIVATE jsoncpp_static base_m_static net_m_static timer_m_static logger_m_static)

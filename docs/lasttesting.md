@@ -8,7 +8,7 @@
 
 ## 数据库版本更新、连接后筛选及聚合筛选（2026-12-11）
 
-SQL 标识符引用修复后的版本另做四路真 MySQL 专项，Windows 和 Linux 的多线程、单线程均通过。每路比较 316 条语句结果、102 次写后全表镜像、两个竞争闸门及 2 张最终表；SQL 导出 CLI 覆盖带引号的标识符和值、两种转义模式，专项内 `registry-static` 通过。测试前后按归属清理通过。Windows 日志为 `.local/efcore-ident-windows-{mt,st}.log`，Linux 日志为 `.local/efcore-final-linux/mt/identifier-validation/` 和 `.local/efcore-final-linux/st/identifier-validation/`。此专项与下方 2026-12-11 提交 `bb07983` 的业务全量分别记录。
+SQL 标识符引用修复后的版本另做四路真 MySQL 专项，Windows 和 Linux 的多线程、单线程均通过。每路比较 316 条语句结果、102 次写后全表镜像、两个竞争闸门及 2 张最终表；SQL 导出 CLI 覆盖带引号的标识符和值、两种转义模式，专项内 `registry-static` 通过。测试前后按归属清理通过。Windows 日志为 `.local/efcore-ident-windows-{mt,st}.log`，Linux 日志为 `.local/efcore-final-linux/mt/identifier-validation/` 和 `.local/efcore-final-linux/st/identifier-validation/`。此专项与 2026-12-11 提交 `bb07983` 的业务全量分别记录。
 
 最终源码复验：受测 HEAD `98dd5ad` 加工作区改动，测试文件 SHA-256 为 `f980e29605d1d2ef8a994ec39aad96dbf317f8471f4b73f690a8d4cf4f4c3d93`。Windows 和 Linux 的多线程、单线程真 MySQL 专项均通过，专项内 `registry-static` 均通过。四路各比较 315 条语句结果、102 次写后全表镜像和 2 张最终表，SQL 导出 CLI 两种转义模式通过；Windows 日志为 `.local/db-finalsha-windows-{mt,st}.log`。Linux 日志位于 `.local/efcore-final-linux/{mt,st}/`。Linux 多线程首次遇到 libaio 缺失和端口占用，处理后复测通过；单线程额外单独重复 `registry-static` 因缺少私有环境失败，专项内该项通过。此处为专项结果，业务全量另行记录。
 
@@ -58,18 +58,22 @@ Linux 单线程首轮因文件旧 mtime 复用了不含 TRACE 解析的旧对象
 
 最终括号内流式日志版本的 `log-output` 专项在 Windows 和远程 Linux 单、多线程四路均通过，归属清理成功；覆盖前置、覆盖、摘除恢复及百分号原样输出和 printf。Windows 结果为 `.local/log-output-win-20261208/{mt,st}-atomic`，Linux 为 `~/openidea-test-results/log-restore-{mt,st}`。上述业务 `all` 对应较早版本，最终版本本次只运行该专项。
 
-## 全量（2026-12-11，提交 bb07983）
+## 全量（2026-12-11，46fcc1e 加工作区改动）
 
-受测提交 `bb07983eca2bf37ca1f9da2e78838fe84e5eca3b`。四路均干净重编，启用测试钩子，矩阵汇总均通过；测试前后按归属清理成功。Windows 两份隔离副本排除了 `.codex`，状态仅显示其钩子配置删除，源码与提交一致。
+受测 HEAD `46fcc1eb1399e9ec390fc172109350001a04e7b3`，包含当时的工作区修改与新增测试文件，尚非已提交版本。四路均干净构建并启用测试钩子，矩阵汇总通过，测试前后按进程归属清理成功。四路的独立数据库链接目标均构建并运行通过；它只显式链接对应的数据库目标。
 
 | 平台 | 线程 | 业务 `all` | CPU 与频率 | 结果目录 |
 | --- | --- | --- | --- | --- |
-| Windows MSVC x64 Release | 多线程 | 27 项通过，1 项跳过 | AMD Ryzen 7 9800X3D，性能计数器频率 4700 MHz | `.local/full-bb07983/windows-mt/` |
-| Windows MSVC x64 Release | 单线程 | 27 项通过，1 项跳过 | 同上 | `.local/full-bb07983/windows-st/` |
-| 远程 Linux GCC 13 Release | 多线程 | 28/28 通过 | Intel Xeon Platinum 8255C，采样 2494.140 MHz | `.local/full-bb07983/linux-mt/full-bb07983-mt-20261211/` |
-| 远程 Linux GCC 13 Release | 单线程 | 28/28 通过 | Intel Xeon Gold 6271C，采样 2593.904 MHz | `.local/full-bb07983/linux-st/` |
+| Windows MSVC x64 Release | 多线程 | 27 项通过，1 项跳过 | AMD Ryzen 7 9800X3D，性能计数器采样 4700 MHz | `.local/db-batch-final-windows/windows-mt/` |
+| Windows MSVC x64 Release | 单线程 | 27 项通过，1 项跳过 | 同上 | `.local/db-batch-final-windows/windows-st/` |
+| 远程 Linux GCC 13 Release | 多线程 | 28/28 通过 | Intel Xeon Platinum 8255C，采样 2494.140 MHz | `.local/db-link-fix/linux-mt/db-link-fix-mt-20261211/` |
+| 远程 Linux GCC 13 Release | 单线程 | 28/28 通过 | Intel Xeon Gold 6271C，测试后采样 2593.904 MHz | `.local/preflight-next-st/final/` |
 
-Windows 跳过的是 Unix 专属 `tcp-error-rearm`；Linux 两路矩阵均包含 ASan。两台 Linux 的 localhost 仅解析出 IPv4，双地址族回退子项因环境阻塞，显式 IPv6 主机检查通过。四路均实际输出 `hold done bad=0`。真 MySQL 和静态注册专项另见上方记录，与本次业务全量分开执行。
+Windows 跳过 Unix 专属 `tcp-error-rearm`；Linux 两路均包含 ASan。两台 Linux 的 localhost 仅解析出 IPv4，双地址族回退子项因环境阻塞，显式 IPv6 主机检查通过。四路均输出 `hold done bad=0`。Linux 两路矩阵的独立链接目标实际链接命令均保存在各自结果目录的 `db-link-link.txt`。
+
+四路真实 MySQL 专项和夹具内 `registry-static` 均通过；Windows 服务端为 8.0.42，Linux 服务端为 8.4.13。每路原生与脚本回放比较 321 条语句结果、105 次写后全表镜像、两个竞争闸门及 2 张最终表。Windows 真库结果在 `.local/db-batch-final-windows/windows-{mt,st}-mysql/` 和对应日志，Linux 真库结果包含在上表各自结果目录。Linux 两路将真库纳入全量矩阵，Windows 真库专项分开运行。
+
+以下 WSL、格式检查及额外定向记录属于提交 `bb07983`，并非本次工作区版本的重跑结果。
 
 WSL 同提交单、多线程业务全量各 28/28 及 ASan 通过，矩阵 `passed=true`、`completed=true`；CPU 为 Ryzen 7 9800X3D，后续协程和回声专项时 `/proc/cpuinfo` 采样均为 4699.914 MHz，并非全量运行时读数。结果在 `.local/perf-bb07983/wsl-all/`，采样在 `.local/perf-bb07983/wsl-{mt,st}-*-cpu.log`。Windows clang-format 检查通过，共检查 261 个文件，日志在 `.local/perf-bb07983/windows/clang-format.log`。
 
@@ -77,7 +81,7 @@ Windows 和远程 Linux 单、多线程的正式 Hold、RPC 限额及 Redis 超�
 
 ## 显式用例
 
-2026-12-11 同提交补验与前面的业务全量分开记录：
+2026-12-11 提交 `bb07983` 的补验，与本次工作区版本的全量分开记录：
 
 - 数据库：Windows 和远程 Linux 单、多线程的真实 MySQL 功能及夹具内 `registry-static` 均通过；每路比较 316 条语句、102 次写后镜像、两个竞争闸门和两张最终表。日志位于 `.local/perf-bb07983/windows/`、`.local/perf-bb07983/linux-st/` 和 `.local/perf-bb07983/linux-mt/`。
 - 时间轮与配置：Windows 和远程 Linux 单、多线程重新运行 Hold，时间轮积压依次为 1/2/3，边界 18 次且 `bad=0`。Windows 和远程 Linux 单、多线程的配置宏通过；Windows 和远程 Linux 单、多线程两个定时器整数键的非法值及缺省启动通过。远程 Linux 多线程的参数和旧线程键检查也通过。WSL 单、多线程的两个非法整数键与缺省启动均通过。证据在上述平台目录及 `.local/perf-bb07983/wsl-{mt,st}-timer-config.log`。

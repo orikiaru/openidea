@@ -384,7 +384,7 @@ OI::Coro::TaskResult<int32_t> Client::WriteTable(const std::string& sTable, cons
 		{
 			return BuildStatus(iCode, stError);
 		}
-		stBatch.Add(std::move(stBoundSql.sSql), std::move(stBoundSql.vParameters));
+		stBatch.Add(std::move(stBoundSql));
 	}
 	if (vRows.empty())
 	{
@@ -543,7 +543,7 @@ OI::Coro::TaskResult<int32_t> Client::SelectByKey(Client stClient, std::string s
 			stError.sStage = "build_statement";
 			co_return iBuild;
 		}
-		stBatch.Add(std::move(stBoundSql.sSql), std::move(stBoundSql.vParameters));
+		stBatch.Add(std::move(stBoundSql));
 	}
 	std::vector<Result> vResults;
 	const int32_t iCode = co_await stClient.Transaction(std::move(stBatch), vResults, stError);

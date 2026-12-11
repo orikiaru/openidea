@@ -38,8 +38,8 @@ target_compile_options(${LIBRARY_M} PUBLIC ${_CXX_OPTION_})
 
 target_compile_definitions(${LIBRARY} PUBLIC _SINGLE_THREAD_)
 
-target_link_libraries(${LIBRARY} PUBLIC uv_a)
-target_link_libraries(${LIBRARY_M} PUBLIC uv_a)
+target_link_libraries(${LIBRARY} PUBLIC uv_a PRIVATE base_static timer_static logger_static proto_static)
+target_link_libraries(${LIBRARY_M} PUBLIC uv_a PRIVATE base_m_static timer_m_static logger_m_static proto_m_static)
 if(WIN32)
     target_link_libraries(${LIBRARY} PUBLIC ws2_32)
     target_link_libraries(${LIBRARY_M} PUBLIC ws2_32)
