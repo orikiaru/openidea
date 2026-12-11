@@ -725,6 +725,11 @@ OI::Coro::TaskResult<int32_t> Client::Close() const
 
 OI::Coro::TaskResult<int32_t> Client::Call(std::string sSql, std::vector<Parameter> vParameters, Result& stResult, Error& stError) const
 {
+	return CallStatement({std::move(sSql), std::move(vParameters)}, stResult, stError);
+}
+
+OI::Coro::TaskResult<int32_t> Client::CallStatement(BoundSql stSql, Result& stResult, Error& stError) const
+{
 	auto pState = m_pState;
 	if (!pState)
 	{
@@ -733,11 +738,11 @@ OI::Coro::TaskResult<int32_t> Client::Call(std::string sSql, std::vector<Paramet
 			return BuildStatus(OI_ERR_INVALID_ARGUMENT, stError);
 		}
 		std::vector<BoundSql> vStatements;
-		vStatements.push_back({std::move(sSql), std::move(vParameters)});
+		vStatements.push_back(std::move(stSql));
 		return TransactionState::Dispatch(m_pTransaction.lock(), TransactionState::Operation::Execute, std::move(vStatements), &stResult, nullptr, stError);
 	}
 	stError = {};
-	return OI::Coro::RunBlocking(pState->iType, [pState, stBoundSql = BoundSql{std::move(sSql), std::move(vParameters)}, pResult = &stResult, pError = &stError]() -> int32_t
+	return OI::Coro::RunBlocking(pState->iType, [pState, stBoundSql = std::move(stSql), pResult = &stResult, pError = &stError]() -> int32_t
 	{
 		std::vector<Result> vResults;
 		const int32_t iStatus = pState->Run(std::span(&stBoundSql, 1), false, vResults, *pError);
@@ -791,7 +796,7 @@ OI::Coro::TaskResult<int32_t> Client::ReadyStatus(int32_t iCode)
 OI::Coro::TaskResult<int32_t> Client::ExecuteWrite(Client stClient, BoundSql stBoundSql, Error& stError)
 {
 	Result stResult;
-	co_return co_await stClient.Call(std::move(stBoundSql.sSql), std::move(stBoundSql.vParameters), stResult, stError);
+	co_return co_await stClient.CallStatement(std::move(stBoundSql), stResult, stError);
 }
 
 OI::Coro::TaskResult<int32_t> Client::ExecuteTableBatch(Client stClient, Batch stBatch, Error& stError)

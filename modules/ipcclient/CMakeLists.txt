@@ -12,6 +12,7 @@ set(MODULE_SRCS
         src/test_db_script.cpp
         src/test_db_query_fixture.cpp
         src/test_db_relations.cpp
+        src/test_db_query_semantics.cpp
         src/test_db_transaction.cpp
         src/wake_bench.cpp
         src/test_board.cpp

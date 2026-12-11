@@ -47,7 +47,7 @@ MySQL 配置必须指定非空数据库名、1 至 65535 的有效端口，以�
 | `Update(stRow, stError, 成员...)` | 按主键更新，不传成员改全部非主键列 |
 | `Delete(stRow, stError)` | 按主键删除 |
 
-单对象 `Insert`、`Upsert`、`Update`、`Delete` 可在 `Error` 前额外传 `Result&`，成功后读取 `iAffected` 和 `iInsertId`；输出须活到任务真正结束。除建表外均支持行或行数组；数组写操作使用事务，空数组成功且不执行 SQL。数组查询按输入主键逐条读取，任一失败不覆盖输出。 批量 `Select` 读回失败时，`stError.iRowIndex` 是失败项在输入数组中的零基下标；未找到记录的阶段为 `lookup_row`，解码失败的阶段为 `decode_row`。`Select` 找不到返回 `OI_ERR_NOT_FOUND`，多行或解码失败返回 `OI_ERR_DECODE`；成功才写回。`SelectAll` 只接收输出数组，不要求主键；`CreateTable`、`Upsert`、按键的 `Select`、`Update` 和 `Delete` 要求 `[dbkey]`，更新不能指定主键列。读取和更新可通过成员指针指定部分列。
+单对象 `Insert`、`Upsert`、`Update`、`Delete` 可在 `Error` 前额外传 `Result&`，成功后读取 `iAffected` 和 `iInsertId`；输出须活到任务真正结束。普通插入、合并写、按键更新、删除与查询支持行或行数组，版本条件更新只接受单行；数组写操作使用事务，空数组成功且不执行 SQL。数组查询按输入主键逐条读取，任一失败不覆盖输出。 批量 `Select` 读回失败时，`stError.iRowIndex` 是失败项在输入数组中的零基下标；未找到记录的阶段为 `lookup_row`，解码失败的阶段为 `decode_row`。`Select` 找不到返回 `OI_ERR_NOT_FOUND`，多行或解码失败返回 `OI_ERR_DECODE`；成功才写回。`SelectAll` 只接收输出数组，不要求主键；`CreateTable`、`Upsert`、按键的 `Select`、`Update` 和 `Delete` 要求 `[dbkey]`，更新不能指定主键列。读取和更新可通过成员指针指定部分列。
 
 ```cpp
 OI::Db::Error stError;
@@ -115,6 +115,8 @@ if (iStatus != OI_OK)
 
 <a id="条件查询从-linq-到单表查询"></a>
 
+业务接口逐项说明及 EF Core 反向检索见 [EF Core 接口对照索引](database-efcore.md)。
+
 ## 查询接口：从 LINQ 到关联与分组
 
 EF Core 用 LINQ 组合强类型查询，再由数据库提供程序转换并执行；`Where` 只构建查询，`ToListAsync` 执行查询。参见 [EF Core 查询数据](https://learn.microsoft.com/ef/core/querying/) 和 [异步查询](https://learn.microsoft.com/en-us/ef/core/miscellaneous/async)。本项目沿用这种组合思路，支持协议行筛选、关联和分组。
@@ -127,7 +129,7 @@ EF Core 用 LINQ 组合强类型查询，再由数据库提供程序转换并执
 - **查询组合已支持。** `Set`、`Where`、`OrderBy`、`Skip`、`Take`、`Select` 可组合单表查询，`ToList`、`FirstOrDefault`、`Count` 等执行查询。行是普通 C++ 值对象，修改后显式写回。EF Core 另提供实体跟踪与 `SaveChanges`。[EF Core 实体跟踪](https://learn.microsoft.com/en-us/ef/core/querying/tracking)
 - **显式事务。** `BeginTransaction` 后通过事务上下文读取和写入，最后 `Commit` 或 `Rollback`；`Batch` 适合事先确定的命令。
 - **条件更新。** `UpdateSet::SetProperty` 支持固定值及基于旧列值的加减；结果可检查影响行数。
-- **关联结果组合。** 两侧过滤与分页发生在连接前，连接后可继续排序、分页及投影一侧或两侧；迁移时核对分页作用于父记录还是展开后的结果行。
+- **关联结果组合。** 各来源上的过滤与分页发生在连接前。连接后可按左侧或右侧筛选，再排序、分页及投影；迁移时核对分页作用于父记录还是展开后的结果行。
 
 例如查询 ID 不小于 1 且名字为 `a` 或 `b` 的行，EF Core 可以写为：
 
@@ -267,6 +269,20 @@ if (iStatus != OI_OK)
 
 删除同样使用带条件的查询：`co_await stMysql.Set<Row>().Where(条件).ExecuteDelete(iAffected, stError)`。操作后检查返回码，再读取影响行数。
 
+### 版本条件更新
+
+`UpdateVersioned` 按主键和行中原版本匹配，更新指定成员并在数据库中将版本加一。版本字段须是非 `bool` 整数字段、不能是主键或显式更新成员，且原值不能为类型最大值；不指定成员时更新其他可更新字段。成功后调用方须重新读取或自行维护新版本。并发修改同一行的所有写入方都需要递增版本；普通更新和直接 SQL 可以绕过这项约定。旧版本或已删除的行匹配零行，返回 `OI_ERR_DB_AFFECTED_ROWS`，`Error` 阶段为 `affected_rows`；两者不能仅凭该错误区分。事务内发生此错误会走事务失败回滚路径，撤销事务内此前成功的写入。`BuildVersionedUpdate` 可仅构造带预期影响一行的 SQL，不执行。
+
+```cpp
+// stRow 已按主键读取，iVersion 是读取时的版本。
+stRow.sName = "new name";
+int32_t iCode = co_await stMysql.UpdateVersioned(stRow, &Row::iVersion, stError, &Row::sName);
+if (iCode == OI_ERR_DB_AFFECTED_ROWS)
+{
+    // 重新读取并由业务决定如何处理冲突。
+}
+```
+
 ### 关联与分组
 
 `Join` 和 `LeftJoin` 按两个数据库字段的相等关系连接查询，连接键须同为数值类型或同为字符串。复合键可将两侧等长、非空的成员指针分别放入 `std::make_tuple(...)`，对应位置逐项相等并以 AND 连接；任一成员无效时整条查询失败。两侧查询须来自同一个 `Client` 或其副本；两侧各自的筛选和分页在连接前生效。先给两侧分页再连接，会限制参与连接的行；连接后的排序和分页作用于展开的关联结果行。以下假设 `Account::iId` 和 `Order::iAccountId` 为 `int64_t`，名称为 `std::string`：
@@ -325,6 +341,24 @@ if (iStatus != OI_OK)
 
 `Sum(&Order::iAmount, vSums, stError)` 对数值字段求和：有符号整数结果为 `int64_t`，无符号整数和 `bool` 为 `uint64_t`，浮点数为 `double`。总和超出对应结果类型可解码范围时返回解码错误，原输出保持不变。空输入没有分组，成功返回空数组。关联与分组结果没有默认顺序；调用前的分页应使用稳定排序。执行后先检查返回码，失败保留原输出。
 
+关联后可用 `WhereLeft` 和 `WhereRight` 筛选对应侧；条件作用于连接结果。右侧 `IsNull` 可筛选左连接缺失的行，`IsNotNull` 筛选非空值。可空列也可能来自存在的行，应选择适当的右侧键。条件使用 `Cond` 的比较及 `&&` / `||` 组合；自连接时用对应侧方法明确归属，过滤作用于此前连接和分页的结果。
+
+```cpp
+auto stMissing = stAccounts.LeftJoin(stOrders, &Account::iId, &Order::iAccountId)
+    .WhereRight(OI::Db::Cond(&Order::iId).IsNull())
+    .SelectLeft(&Account::iId);
+```
+
+分组后的 `HavingCount` 和 `HavingSum` 分别按 `COUNT(*)` 和数值字段的 `SUM` 过滤，连续调用以 AND 组合。`Comparison` 支持 `Equal`、`NotEqual`、`Less`、`LessOrEqual`、`Greater`、`GreaterOrEqual`。计数阈值须是最多 64 位的非 bool 整数；求和阈值还支持有限的 `float` / `double`。无效字段、比较符或非有限阈值使查询失效，执行返回 `OI_ERR_INVALID_ARGUMENT`。分组键为单个成员，不支持任意 HAVING 表达式。
+
+```cpp
+auto stGroups = stOrders.GroupBy(&Order::iAccountId)
+    .HavingCount(OI::Db::Comparison::GreaterOrEqual, 2)
+    .HavingSum(&Order::iAmount, OI::Db::Comparison::Greater, 100);
+std::vector<std::pair<int64_t, uint64_t>> vCounts;
+int32_t iCode = co_await stGroups.Count(vCounts, stError);
+```
+
 ## 协议索引与逐表 SQL
 
 标记 `db` 的协议结构可在表内声明 `index idx_name(iField, sOther);` 或 `uniqueindex uq_name(sField);`。索引成员按声明顺序映射为数据库列；联合主键的某一个成员也可另加唯一索引，例如按区服和角色组成联合主键，同时让角色 ID 跨区服唯一。协议语法和示例见 [模块和协议](module.md)。
@@ -349,6 +383,8 @@ python cbaselib/proto/proto_tool/main.py --baseline-mysql-nested <SQL目录> -- 
 静态注册的协议指定物理表 `oi_service_instance`，框架脚本导出为 `framework/oi_service_instance.sql`。外部项目若仍保留旧版自动生成的 `framework/servicelease.sql`，先备份并将旧产物移出导出目录，再导出；不要求删除数据库中的表。业务侧显式指定表名的接口保持可用。
 
 ## 执行与结果
+
+传参数时按业务含义选类型。文本用 `std::string`，驱动以 `MYSQL_TYPE_STRING` 绑定。任意字节流用 `Parameter::Binary(std::string(pData, iSize))`（这里的 `pData` 是字符缓冲区）或直接传 `Blob`，驱动以 `MYSQL_TYPE_BLOB` 绑定。两条路径都显式传字节数，不用预先转义或转成十六进制。只有裸 `const char*` 文本重载会从 NUL 推断结尾，因此带内嵌零字节的缓冲区必须保留原始长度。[MySQL 绑定类型](https://dev.mysql.com/doc/c-api/8.0/en/c-api-prepared-statement-type-codes.html)
 
 `Client::Call(sSql, vParameters, stResult, stError)` 执行一条 SQL。MySQL 驱动使用预处理语句和 `?` 占位符，参数数量及顺序必须匹配；业务值通过绑定传递，不拼入 SQL。`OI::Db::Parameter` 用 `ParameterType` 区分 NULL、bool、有符号整数、无符号整数、浮点、文本和二进制七类。整数与浮点按原生类型绑定；文本和二进制保存在带长度的 `sBytes` 中，二进制字符串用 `Parameter::Binary(sBytes)`，也可从 `Blob` 构造。SQL 标识符不能当作值参数绑定，应由应用使用固定 SQL 或严格控制可选标识符。
 

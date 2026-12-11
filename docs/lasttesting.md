@@ -2,6 +2,12 @@
 
 全量四组都通过时，改写下面的「全量」，只留最近一次。写明日期、平台、线程模式、通过项数，以及机器的 CPU 型号和实测频率。只跑了部分用例不要写成全量通过。操作步骤仍在 [testing.md](testing.md)。
 
+## 数据库版本更新、连接后筛选及聚合筛选（2026-12-11）
+
+SQL 标识符引用修复后的版本另做四路真 MySQL 专项，Windows 和 Linux 的多线程、单线程均通过。每路比较 316 条语句结果、102 次写后全表镜像、两个竞争闸门及 2 张最终表；SQL 导出 CLI 覆盖带引号的标识符和值、两种转义模式，专项内 `registry-static` 通过。测试前后按归属清理通过。Windows 日志为 `.local/efcore-ident-windows-{mt,st}.log`，Linux 日志为 `.local/efcore-final-linux/mt/identifier-validation/` 和 `.local/efcore-final-linux/st/identifier-validation/`。此版本只重跑数据库专项，下方业务全量属于此前版本。
+
+最终源码复验：受测 HEAD `98dd5ad` 加工作区改动，测试文件 SHA-256 为 `f980e29605d1d2ef8a994ec39aad96dbf317f8471f4b73f690a8d4cf4f4c3d93`。Windows 和 Linux 的多线程、单线程真 MySQL 专项均通过，专项内 `registry-static` 均通过。四路各比较 315 条语句结果、102 次写后全表镜像和 2 张最终表，SQL 导出 CLI 两种转义模式通过；Windows 日志为 `.local/db-finalsha-windows-{mt,st}.log`。Linux 日志位于 `.local/efcore-final-linux/{mt,st}/`。Linux 多线程首次遇到 libaio 缺失和端口占用，处理后复测通过；单线程额外单独重复 `registry-static` 因缺少私有环境失败，专项内该项通过。此处为专项结果，业务全量另行记录。
+
 ## 数据库脚本回放专项（2026-12-11）
 
 Windows 和 Linux 多线程、单线程四路各配对 285 条语句、86 次写后全表及 2 张最终存留表，并覆盖两个锁场景。四路 SQL 导出 CLI 在两种转义模式下均命中非 UTF-8 字符串对应的 31 号行，`registry-static` 均通过，测试前后归属清理成功。Windows 多线程恢复时强制重编，消除了旧对象。最终日志为 Windows `.local/db-restored-force-windows-mt.log`、`.local/db-restored-windows-st.log`，Linux `.local/mysql-linux-latest/mt-mysql.log`、`.local/mysql-linux-latest/st-mysql.log`；Linux 两路 summary 和 cleanup 同在结果目录。本轮为数据库专项，未运行全仓 `all`。
@@ -69,14 +75,19 @@ Linux 单线程首轮因文件旧 mtime 复用了不含 TRACE 解析的旧对象
 - 唤醒性能单线程专项：远程 Linux 的 100000 次串行空任务三轮平均分别为 13.590、13.840、13.800 微秒；真 MySQL 的 `mysql_direct_finish_to_resume` 为 1000 样本，p50/p95/p99 分别 15.241/25.457/32.247 微秒，逐段结果在 `st-wake-20261126-200353`。Windows ST 同一轮的串行空任务平均 39.265 微秒；独立 trace 的 `trace_total` p50/p95/p99 为 36.1/69.2/96.5 微秒。串行整链与独立打点采样分别记录，不将两者相减或混为同一测量。
 - Windows `web-stop` 单/多线程各做两轮 control、idle、stop：control 每轮完整接收 9437184 字节；idle 零退出后收到 RST；活跃响应停服每轮收到 8185 字节后 RST，诊断失败。结果位于 `.local/webstop-final-windows-mt`、`.local/webstop-final-windows-st`。这是旧版已观察行为；现已确定有界排空合同，新行为的验收以当次结果为准。
 
-## 全量（2026-12-08，HTTP 缓冲与 MySQL）
+## 全量（2026-12-11，数据库版本更新、连接后筛选及聚合筛选）
 
-受测基线 `4f22b18` 加本轮 HTTP 缓冲、MySQL 和用例工作树。四路测试前后按归属清理成功。
+受测基线 `98dd5ad` 加当时工作区改动，`test_db_query_semantics.cpp` 的 SHA-256 为 `f980e29605d1d2ef8a994ec39aad96dbf317f8471f4b73f690a8d4cf4f4c3d93`。这是后续 SQL 标识符引用修复之前的版本，不能作为该安全修复版的业务全量结果。四路测试前后按归属清理成功。
 
-- Windows 原生 MSVC x64 Release 多线程和单线程各 26 项通过、1 项 Unix 专属用例跳过；两路真实 MySQL 8.4.13、迁移及 native FLOAT 检查均通过，native FLOAT 为 `bad=0`。CPU Intel Core i9-11900K，3504 MHz。业务结果在 `.local/win-validation-20261208/all-mt`、`.local/win-validation-20261208/all-st`，MySQL 重试结果在 `.local/win-validation-20261208/mysql-mt-retry`、`.local/win-validation-20261208/mysql-st-retry`。
-- 远程 Linux GCC 13 Release 多线程业务 27/27、真实 MySQL 8.4.13 和 mysql-export 均通过，CPU Intel Xeon Platinum 8255C，2494.140 MHz。首次默认 Redis 端口冲突，随后改用 offset=2000 并复用二进制，业务与 MySQL 分步通过，不能记为单次一键矩阵通过。结果在 `~/openidea-test-results/mt-20261208-business`、`~/openidea-test-results/mt-20261208-mysql-retry`。
-- 远程 Linux GCC 13 Release 单线程业务 27/27、真实 MySQL 8.4.13 和 mysql-export 均通过；矩阵 21 步退出码全为 0，包含 ASan。CPU Intel Xeon Gold 6271C，2593.904 MHz；结果在 `~/openidea-test-results/st-20261208-full`。
-- Windows 和 Linux 的 mysql-export 单项各 8 个测试通过。业务断言覆盖 8 MiB HTTP 正文不同分块逐字节对照及超限拒绝、FLOAT 中点与异常范围，以及 VARCHAR 生成边界和真实建表；测试夹具已同步修正。
+| 平台 | 线程 | 业务 `all` | CPU 与频率 | 结果目录 |
+| --- | --- | --- | --- | --- |
+| Windows MSVC x64 Release | 多线程 | 27 项通过，1 项跳过 | AMD Ryzen 7 9800X3D，系统报告 4700 MHz，未另采实测频率 | `.local/all-finalsha-windows-mt/` |
+| Windows MSVC x64 Release | 单线程 | 27 项通过，1 项跳过 | 同上 | `.local/all-finalsha-windows-st/` |
+| 远程 Linux GCC 13 Release | 多线程 | 28/28 通过 | Intel Xeon Platinum 8255C，采样 2494.140 MHz | `.local/efcore-final-linux/mt/ef-final-all-20261211-mt/` |
+| 远程 Linux GCC 13 Release | 单线程 | 28/28 通过 | Intel Xeon Gold 6271C，采样 2593.904 MHz | `.local/efcore-final-linux/st/ef-all-final-20261211-st/` |
+
+Windows 跳过的是 Unix 专属 `tcp-error-rearm`；Linux 两路矩阵均包含 ASan。两台 Linux 的 localhost 仅解析出 IPv4，双地址族回退子项因环境阻塞，显式 IPv6 主机检查通过。四路真 MySQL 和静态注册专项另见上方同版本专项记录；Windows 业务全量与数据库专项分开执行。
+
 ## 收包额度与解码预算复验（2026-11-25 晚，历史记录）
 
 受测 HEAD `1ce19f1a4c33b1751b80dd2b583801f388dcd835` 加工作区改动：默认接收额度恢复 64 MiB + 8、解码预算取 max(64 MiB, 4 × 帧上限)、redisserver 超限拒绝日志、`test_config_macros.py` 在 Linux 固定 g++-13，以及对应用例与文档。四路都由 `tools/parallel_matrix.py` 跑 `--case all`，同时开跑同一份源码。Linux 用本机 WSL（Ubuntu 20.04，GCC 13.1），不是远程机器；WSL 自带 OpenSSL 1.1.1，按 [testing.md](testing.md) 第 2 节用 `/root/opt/openssl-3.0.18` 静态链接。

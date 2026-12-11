@@ -462,7 +462,7 @@ int32_t PickOne(const C& stRow, Picked& stPicked, M C::*pMember)
 		return OI_ERR_INVALID_ARGUMENT;
 	}
 	const bool bFirst = stPicked.vColumns.empty();
-	const std::string sQuoted = "`" + sColumn + "`";
+	const std::string sQuoted = QuoteName(sColumn);
 	stPicked.sColumns += (bFirst ? "" : ",") + sQuoted;
 	stPicked.sMarks += bFirst ? "?" : ",?";
 	stPicked.sAssignments += (bFirst ? "" : ",") + sQuoted + "=?";

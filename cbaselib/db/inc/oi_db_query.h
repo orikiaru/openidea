@@ -12,7 +12,16 @@ class Predicate
 	template <typename R, typename M>
 	friend class Cond;
 	friend class TableQuery<C>;
+	template <typename, typename, bool, JoinProjection>
+	friend class JoinedQuery;
 
+	struct ColumnUse
+	{
+		size_t iOffset;
+		size_t iLength;
+		const char* pName;
+	};
+	std::vector<ColumnUse> m_vColumns;
 	std::string m_sSql;
 	std::vector<Parameter> m_vParameters;
 
@@ -21,8 +30,14 @@ class Predicate
 	    : m_sSql(std::move(sSql))
 	{
 	}
-	Predicate(std::string sSql, Parameter stValue)
-	    : m_sSql(std::move(sSql))
+	Predicate(const char* pColumn, std::string sSuffix)
+	    : m_sSql(QuoteName(pColumn))
+	{
+		m_vColumns.push_back({0, m_sSql.size(), pColumn});
+		m_sSql += sSuffix;
+	}
+	Predicate(const char* pColumn, std::string sSuffix, Parameter stValue)
+	    : Predicate(pColumn, std::move(sSuffix))
 	{
 		m_vParameters.push_back(std::move(stValue));
 	}
@@ -35,6 +50,15 @@ class Predicate
 		}
 		Predicate stJoined;
 		stJoined.m_sSql = "(" + m_sSql + pOperator + stOther.m_sSql + ")";
+		for (const auto& stUse : m_vColumns)
+		{
+			stJoined.m_vColumns.push_back({1 + stUse.iOffset, stUse.iLength, stUse.pName});
+		}
+		const size_t iRightOffset = 1 + m_sSql.size() + std::string_view(pOperator).size();
+		for (const auto& stUse : stOther.m_vColumns)
+		{
+			stJoined.m_vColumns.push_back({iRightOffset + stUse.iOffset, stUse.iLength, stUse.pName});
+		}
 		stJoined.m_vParameters = m_vParameters;
 		stJoined.m_vParameters.insert(stJoined.m_vParameters.end(), stOther.m_vParameters.begin(), stOther.m_vParameters.end());
 		return stJoined;
@@ -121,7 +145,7 @@ class Cond
 		{
 			return {};
 		}
-		return {QuoteName(pField->pColumn) + pOperator + "?", std::move(*stBound)};
+		return {pField->pColumn, std::string(pOperator) + "?", std::move(*stBound)};
 	}
 
 	template <typename Range>
@@ -136,7 +160,7 @@ class Cond
 		{
 			return Predicate<C>("0=1");
 		}
-		Predicate<C> stFilter(QuoteName(pField->pColumn) + " IN (");
+		Predicate<C> stFilter(pField->pColumn, " IN (");
 		stFilter.m_vParameters.reserve(vValues.size());
 		for (const auto& stValue : vValues)
 		{
@@ -170,6 +194,24 @@ class Cond
 	{
 	}
 
+	[[nodiscard]] Predicate<C> IsNull() const
+	{
+		const char* pColumn = ColumnOf(m_pMember);
+		if (!pColumn)
+		{
+			return {};
+		}
+		return {pColumn, " IS NULL"};
+	}
+	[[nodiscard]] Predicate<C> IsNotNull() const
+	{
+		const char* pColumn = ColumnOf(m_pMember);
+		if (!pColumn)
+		{
+			return {};
+		}
+		return {pColumn, " IS NOT NULL"};
+	}
 	[[nodiscard]] Predicate<C> operator==(const DbComparisonValue<M> auto& stValue) const
 	{
 		return Compare("=", stValue);
@@ -222,7 +264,7 @@ class Cond
 			sPattern += iChar;
 		}
 		sPattern += '%';
-		return {QuoteName(pName) + " LIKE ? ESCAPE '!'", std::move(sPattern)};
+		return {pName, " LIKE ? ESCAPE '!'", std::move(sPattern)};
 	}
 };
 

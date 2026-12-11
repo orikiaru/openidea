@@ -1,5 +1,6 @@
 #pragma once
 #include "oi_db_query.h"
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -244,9 +245,8 @@ int32_t BuildSelectByKey(const std::string& sTable, const C& stRow, BoundSql& st
 	return OI_OK;
 }
 
-// 按 stRow 的主键改。不传成员改全部非主键列，传了只改这几列；主键列不能改。
 template <typename C, typename... M>
-int32_t BuildUpdateByKey(const std::string& sTable, const C& stRow, BoundSql& stBoundSql, M C::*... pMembers)
+int32_t BuildKeyUpdate(const std::string& sTable, const C& stRow, BoundSql& stBoundSql, const char* pVersion, Parameter stOriginalVersion, M C::*... pMembers)
 {
 	if (!ValidTableName(sTable))
 	{
@@ -260,17 +260,25 @@ int32_t BuildUpdateByKey(const std::string& sTable, const C& stRow, BoundSql& st
 	{
 		return OI_ERR_INVALID_ARGUMENT;
 	}
+	if (pVersion)
+	{
+		const auto* pColumn = FindColumn(vColumns, pVersion);
+		if (!pColumn || pColumn->bKey)
+		{
+			return OI_ERR_INVALID_ARGUMENT;
+		}
+	}
 	if (vNames.empty())
 	{
 		for (const ColumnSpec& stColumn : vColumns)
 		{
-			if (!stColumn.bKey)
+			if (!stColumn.bKey && (!pVersion || stColumn.sName != pVersion))
 			{
 				vNames.push_back(stColumn.sName);
 			}
 		}
 	}
-	if (vNames.empty())
+	if (vNames.empty() && !pVersion)
 	{
 		return OI_ERR_INVALID_ARGUMENT;
 	}
@@ -279,16 +287,50 @@ int32_t BuildUpdateByKey(const std::string& sTable, const C& stRow, BoundSql& st
 	for (const std::string& sName : vNames)
 	{
 		const ColumnSpec* pColumn = FindColumn(vColumns, sName);
-		if (!pColumn || pColumn->bKey)
+		if (!pColumn || pColumn->bKey || (pVersion && sName == pVersion))
 		{
 			return OI_ERR_INVALID_ARGUMENT;
 		}
 		sAssignments += (sAssignments.empty() ? "" : ",") + QuoteName(sName) + "=?";
 		vParameters.push_back(pColumn->stValue);
 	}
+	if (pVersion)
+	{
+		const std::string sVersion = QuoteName(pVersion);
+		if (!sAssignments.empty())
+		{
+			sAssignments += ",";
+		}
+		sAssignments += sVersion + "=" + sVersion + "+1";
+		sCondition += " AND " + sVersion + "=?";
+		vKeys.push_back(std::move(stOriginalVersion));
+	}
 	vParameters.insert(vParameters.end(), vKeys.begin(), vKeys.end());
 	stBoundSql = BoundSql{"UPDATE " + QuoteName(sTable) + " SET " + sAssignments + " WHERE " + sCondition, std::move(vParameters)};
+	if (pVersion)
+	{
+		stBoundSql.stExpectedAffected = 1;
+	}
 	return OI_OK;
+}
+
+// 按主键写回。不指定成员时更新全部非主键字段。
+template <typename C, typename... M>
+int32_t BuildUpdateByKey(const std::string& sTable, const C& stRow, BoundSql& stBoundSql, M C::*... pMembers)
+{
+	return BuildKeyUpdate(sTable, stRow, stBoundSql, nullptr, {}, pMembers...);
+}
+
+template <typename C, std::integral V, typename... M>
+    requires(!std::same_as<V, bool>)
+int32_t BuildVersionedUpdate(const std::string& sTable, const C& stRow, BoundSql& stBoundSql, V C::*pVersion, M C::*... pMembers)
+{
+	const auto* pField = FindField(pVersion);
+	if (!pField || pField->bKey || stRow.*pVersion == (std::numeric_limits<V>::max)())
+	{
+		return OI_ERR_INVALID_ARGUMENT;
+	}
+	return BuildKeyUpdate(sTable, stRow, stBoundSql, pField->pColumn, EncodeDbValue(stRow.*pVersion), pMembers...);
 }
 
 // 按 stRow 的主键删。
@@ -440,6 +482,13 @@ template <typename C>
 OI::Coro::TaskResult<int32_t> Client::Delete(const std::string& sTable, const C& stRow, Error& stError) const
 {
 	return WriteTable(sTable, stRow, nullptr, stError, BuildDeleteByKey<C>);
+}
+
+template <typename C, std::integral V, typename... M>
+    requires(!std::same_as<V, bool>)
+OI::Coro::TaskResult<int32_t> Client::UpdateVersioned(const std::string& sTable, const C& stRow, V C::*pVersion, Error& stError, M C::*... pMembers) const
+{
+	return WriteTable(sTable, stRow, nullptr, stError, BuildVersionedUpdate<C, V, M...>, pVersion, pMembers...);
 }
 
 template <typename C>

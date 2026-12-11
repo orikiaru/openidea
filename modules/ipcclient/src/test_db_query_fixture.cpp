@@ -215,9 +215,12 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckQueryFixture(OI::Db::Client& stMysql,
 				iBad += co_await CheckQueryOperators(stMysql, stSmall, sTable, vRead);
 				iBad += co_await CheckQueryFailures(stMysql, sTable, vRead);
 				iBad += co_await CheckQueryRelations(stMysql, stSmall, sTable, sPeers);
+				iBad += co_await CheckJoinedFilters(stMysql, sTable, sPeers);
+				iBad += co_await CheckGroupFilters(stMysql, sPeers);
 				iBad += co_await CheckSqlExport(stMysql, sTable);
 				iBad += co_await CheckExplicitTransaction(stMysql, stSmall, sTable);
 				iBad += co_await CheckQueryWrites(stMysql, stSmall, pDriver, sTable);
+				iBad += co_await CheckVersionedUpdate(stMysql, stSmall, sTable);
 			}
 		}
 		if (iCode != OI_OK)

@@ -183,6 +183,10 @@ void QueryPlan::Offset(int32_t iCount)
 
 BoundSql QueryPlan::ReadSql(const std::string& sColumns, bool bOrdered) const
 {
+	if (!m_bValid)
+	{
+		return {};
+	}
 	return ReadFrom(sColumns, {QuoteName(m_sTable), {}}, bOrdered);
 }
 

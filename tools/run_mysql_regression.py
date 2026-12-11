@@ -172,14 +172,14 @@ def main():
             if args.case == "mysql-wake":
                 return 0
             script = script_file.read_text(encoding="utf-8")
-            expected = ["23", "31", "?\t61275C3F00\t61275C3F00\t1\t-9223372036854775808\t18446744073709551615\t1\t1", "42"]
+            expected = ["23", "31", "?\t61275C3F00\t61275C3F00\t1\t-9223372036854775808\t18446744073709551615\t1\t1", "42", "4F27427269656E3B202333"]
             for mode in ("", "NO_BACKSLASH_ESCAPES"):
                 replay = subprocess.run(client[:-1] + ["--batch", "--skip-column-names", "--raw", "oi_regression"],
                                         input=f"SET SESSION sql_mode='{mode}';\n" + script, text=True,
                                         encoding="utf-8", capture_output=True, env=env, timeout=30, check=True)
                 if replay.stdout.splitlines() != expected:
                     raise RuntimeError(f"MySQL exported SQL replay mismatch ({mode!r}): {replay.stdout!r}")
-            print("mysql SQL export CLI PASS: generated page, non-UTF-8 row 31, typed parameters, both escaping modes", flush=True)
+            print("mysql SQL export CLI PASS: generated page, non-UTF-8 row 31, typed parameters, quoted identifier and value, both escaping modes", flush=True)
             pool = [sys.executable, str(REPO / "tools" / "run_regressions.py"), "--case", "registry-static",
                     "--bin-dir", str(args.bin_dir), "--port-offset", str(args.port_offset)]
             if args.artifacts:

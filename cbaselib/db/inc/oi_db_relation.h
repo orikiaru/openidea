@@ -1,6 +1,7 @@
 #pragma once
 #include "oi_db_driver.h"
 #include "oi_db_row.h"
+#include <cmath>
 #include <iterator>
 #include <tuple>
 
@@ -24,11 +25,6 @@ inline bool ValidTableName(const std::string& sTable)
 	return true;
 }
 
-inline std::string QuoteName(const std::string& sName)
-{
-	return "`" + sName + "`";
-}
-
 enum class JoinSide
 {
 	Left,
@@ -40,6 +36,9 @@ enum class JoinProjection
 	Left,
 	Right
 };
+
+template <typename C>
+class Predicate;
 
 class QueryPlan
 {
@@ -197,7 +196,7 @@ class JoinedQuery
 	L m_stLeft;
 	R m_stRight;
 	QueryPlan m_stPlan{"oi_join"};
-	std::vector<std::string> m_vSortColumns;
+	std::vector<std::string> m_vPlanColumns;
 
 	JoinedQuery(Client stClient, BoundSql stSource, const char* pRightKey, L stLeft = L("l"), R stRight = R("r"))
 	    : m_stClient(std::move(stClient)), m_stSource(std::move(stSource)), m_pRightKey(pRightKey), m_stLeft(std::move(stLeft)), m_stRight(std::move(stRight))
@@ -241,6 +240,18 @@ class JoinedQuery
 		}
 	}
 
+	std::string PlanColumn(JoinSide iSide, const char* pColumn)
+	{
+		std::string sColumn = iSide == JoinSide::Left ? "l." : "r.";
+		sColumn += QuoteName(pColumn);
+		auto it = std::find(m_vPlanColumns.begin(), m_vPlanColumns.end(), sColumn);
+		const auto iIndex = std::distance(m_vPlanColumns.begin(), it);
+		if (it == m_vPlanColumns.end())
+		{
+			m_vPlanColumns.push_back(std::move(sColumn));
+		}
+		return "oi_sort" + std::to_string(iIndex);
+	}
 	template <typename C, typename M>
 	JoinedQuery Sort(M C::*pMember, JoinSide iSide, bool bDescending, bool bAppend) const
 	{
@@ -251,16 +262,24 @@ class JoinedQuery
 			stNext.m_stPlan.Sort(nullptr, bDescending, bAppend);
 			return stNext;
 		}
-		std::string sColumn = iSide == JoinSide::Left ? "l." : "r.";
-		sColumn += QuoteName(pColumn);
-		auto it = std::find(stNext.m_vSortColumns.begin(), stNext.m_vSortColumns.end(), sColumn);
-		const auto iIndex = std::distance(stNext.m_vSortColumns.begin(), it);
-		if (it == stNext.m_vSortColumns.end())
-		{
-			stNext.m_vSortColumns.push_back(std::move(sColumn));
-		}
-		auto sAlias = "oi_sort" + std::to_string(iIndex);
+		const auto sAlias = stNext.PlanColumn(iSide, pColumn);
 		stNext.m_stPlan.Sort(sAlias.c_str(), bDescending, bAppend);
+		return stNext;
+	}
+	template <typename C>
+	JoinedQuery Filter(JoinSide iSide, Predicate<C> stPredicate) const
+	{
+		auto stNext = *this;
+		std::string sCondition;
+		size_t iBegin = 0;
+		for (const auto& stUse : stPredicate.m_vColumns)
+		{
+			sCondition.append(stPredicate.m_sSql, iBegin, stUse.iOffset - iBegin);
+			sCondition += QuoteName(stNext.PlanColumn(iSide, stUse.pName));
+			iBegin = stUse.iOffset + stUse.iLength;
+		}
+		sCondition.append(stPredicate.m_sSql, iBegin);
+		stNext.m_stPlan.Filter(std::move(sCondition), std::move(stPredicate.m_vParameters));
 		return stNext;
 	}
 
@@ -269,7 +288,7 @@ class JoinedQuery
 	{
 		JoinedQuery<A, B, Left, P> stNext(m_stClient, m_stSource, m_pRightKey, std::move(stLeft), std::move(stRight));
 		stNext.m_stPlan = m_stPlan;
-		stNext.m_vSortColumns = m_vSortColumns;
+		stNext.m_vPlanColumns = m_vPlanColumns;
 		return stNext;
 	}
 
@@ -310,9 +329,9 @@ class JoinedQuery
 				sNames += ",oi_match";
 			}
 		}
-		for (size_t iIndex = 0; iIndex < m_vSortColumns.size(); ++iIndex)
+		for (size_t iIndex = 0; iIndex < m_vPlanColumns.size(); ++iIndex)
 		{
-			sColumns += "," + m_vSortColumns[iIndex] + " AS oi_sort" + std::to_string(iIndex);
+			sColumns += "," + m_vPlanColumns[iIndex] + " AS oi_sort" + std::to_string(iIndex);
 		}
 		BoundSql stSource{"(SELECT " + sColumns + m_stSource.sSql + ") AS oi_join", m_stSource.vParameters};
 		return m_stPlan.ReadFrom(sNames, std::move(stSource), true);
@@ -429,6 +448,14 @@ class JoinedQuery
 	{
 		return Sort(pMember, iSide, true, true);
 	}
+	[[nodiscard]] JoinedQuery WhereLeft(Predicate<LeftRow> stPredicate) const
+	{
+		return Filter(JoinSide::Left, std::move(stPredicate));
+	}
+	[[nodiscard]] JoinedQuery WhereRight(Predicate<RightRow> stPredicate) const
+	{
+		return Filter(JoinSide::Right, std::move(stPredicate));
+	}
 	[[nodiscard]] JoinedQuery Skip(int32_t iCount) const
 	{
 		auto stNext = *this;
@@ -447,6 +474,16 @@ class JoinedQuery
 	}
 };
 
+enum class Comparison
+{
+	Equal,
+	NotEqual,
+	Less,
+	LessOrEqual,
+	Greater,
+	GreaterOrEqual
+};
+
 template <typename C, typename K>
 class GroupQuery
 {
@@ -454,6 +491,7 @@ class GroupQuery
 	friend class TableQuery;
 	Client m_stClient;
 	BoundSql m_stSource;
+	BoundSql m_stHaving;
 	K C::*m_pKey;
 
 	GroupQuery(Client stClient, BoundSql stSource, K C::*pKey)
@@ -468,7 +506,43 @@ class GroupQuery
 			return {};
 		}
 		const auto sKey = "g." + QuoteName(pField->pColumn);
-		return {"SELECT " + sKey + " AS oi_key," + sAggregate + " AS oi_value FROM (" + m_stSource.sSql + ") AS g GROUP BY " + sKey, m_stSource.vParameters};
+		BoundSql stSql{"SELECT " + sKey + " AS oi_key," + sAggregate + " AS oi_value FROM (" + m_stSource.sSql + ") AS g GROUP BY " + sKey, m_stSource.vParameters};
+		if (!m_stHaving.sSql.empty())
+		{
+			stSql.sSql += " HAVING " + m_stHaving.sSql;
+			stSql.vParameters.insert(stSql.vParameters.end(), m_stHaving.vParameters.begin(), m_stHaving.vParameters.end());
+		}
+		return stSql;
+	}
+	template <typename M>
+	static std::string SumExpression(M C::*pMember)
+	{
+		const char* pColumn = ColumnOf(pMember);
+		if (!pColumn)
+		{
+			return {};
+		}
+		return "SUM(g." + QuoteName(pColumn) + ")";
+	}
+	GroupQuery Having(std::string sExpression, Comparison iComparison, Parameter stThreshold) const
+	{
+		constexpr std::string_view vOperators[] = {"=", "<>", "<", "<=", ">", ">="};
+		auto stNext = *this;
+		const auto iIndex = static_cast<size_t>(iComparison);
+		if (sExpression.empty() || iIndex >= std::size(vOperators) || (stThreshold.is_real() && !std::isfinite(stThreshold.dReal)))
+		{
+			stNext.m_stSource = {};
+			return stNext;
+		}
+		if (!stNext.m_stHaving.sSql.empty())
+		{
+			stNext.m_stHaving.sSql += " AND ";
+		}
+		stNext.m_stHaving.sSql += sExpression;
+		stNext.m_stHaving.sSql += vOperators[iIndex];
+		stNext.m_stHaving.sSql += "?";
+		stNext.m_stHaving.vParameters.push_back(std::move(stThreshold));
+		return stNext;
 	}
 	template <typename V>
 	static OI::Coro::TaskResult<int32_t> Read(Client stClient, K C::*pKey, BoundSql stSql, std::vector<std::pair<K, V>>& vOutput, Error& stError)
@@ -509,6 +583,18 @@ class GroupQuery
 	using SumValue = std::conditional_t<std::is_floating_point_v<M>, double, std::conditional_t<std::is_signed_v<M>, int64_t, uint64_t>>;
 
   public:
+	template <std::integral V>
+	    requires(!std::same_as<V, bool> && sizeof(V) <= sizeof(uint64_t))
+	[[nodiscard]] GroupQuery HavingCount(Comparison iComparison, V iThreshold) const
+	{
+		return Having("COUNT(*)", iComparison, EncodeDbValue(iThreshold));
+	}
+	template <typename M, typename V>
+	    requires(std::is_arithmetic_v<M> && ((std::integral<V> && !std::same_as<V, bool> && sizeof(V) <= sizeof(uint64_t)) || std::same_as<V, float> || std::same_as<V, double>))
+	[[nodiscard]] GroupQuery HavingSum(M C::*pMember, Comparison iComparison, V stThreshold) const
+	{
+		return Having(SumExpression(pMember), iComparison, EncodeDbValue(stThreshold));
+	}
 	[[nodiscard]] BoundSql ToCountSql() const
 	{
 		return AggregateSql("COUNT(*)");
@@ -521,13 +607,7 @@ class GroupQuery
 	    requires std::is_arithmetic_v<M>
 	[[nodiscard]] BoundSql ToSumSql(M C::*pMember) const
 	{
-		const char* pColumn = ColumnOf(pMember);
-		std::string sAggregate;
-		if (pColumn)
-		{
-			sAggregate = "SUM(g." + QuoteName(pColumn) + ")";
-		}
-		return AggregateSql(sAggregate);
+		return AggregateSql(SumExpression(pMember));
 	}
 	template <typename M>
 	    requires std::is_arithmetic_v<M>

@@ -201,6 +201,28 @@ struct Row
 	}
 };
 
+// Quote one MySQL identifier. Values belong in bound parameters.
+inline std::string QuoteName(const std::string& sName)
+{
+	std::string sQuoted;
+	sQuoted.reserve(sName.size() + 2);
+	sQuoted += '`';
+	for (char iByte : sName)
+	{
+		if (iByte == '\0')
+		{
+			throw std::invalid_argument("NUL in MySQL identifier");
+		}
+		if (iByte == '`')
+		{
+			sQuoted += '`';
+		}
+		sQuoted += iByte;
+	}
+	sQuoted += '`';
+	return sQuoted;
+}
+
 struct BoundSql
 {
 	std::string sSql;
@@ -307,6 +329,7 @@ class Client
 	}
 	bool SameContext(const Client& stOther) const noexcept;
 	bool HasTransactionContext() const noexcept;
+	OI::Coro::TaskResult<int32_t> CallStatement(BoundSql stSql, Result& stResult, Error& stError) const;
 
 	template <typename C, typename F, typename... M>
 	OI::Coro::TaskResult<int32_t> WriteTable(const std::string& sTable, const C& stRow, Result* pResult, Error& stError, F fnBuild, M... pMembers) const;
@@ -356,6 +379,16 @@ class Client
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Update(const std::string& sTable, const C& stRow, Result& stResult, Error& stError, M C::*... pMembers) const;
 	template <typename C, typename... M>
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Update(const std::string& sTable, const std::vector<C>& vRows, Error& stError, M C::*... pMembers) const;
+	// Use the version in the row as the original value. A zero-row write reports OI_ERR_DB_AFFECTED_ROWS.
+	template <typename C, std::integral V, typename... M>
+	    requires(!std::same_as<V, bool>)
+	[[nodiscard]] OI::Coro::TaskResult<int32_t> UpdateVersioned(const std::string& sTable, const C& stRow, V C::*pVersion, Error& stError, M C::*... pMembers) const;
+	template <typename C, std::integral V, typename... M>
+	    requires(!std::same_as<V, bool>)
+	[[nodiscard]] OI::Coro::TaskResult<int32_t> UpdateVersioned(const C& stRow, V C::*pVersion, Error& stError, M C::*... pMembers) const
+	{
+		return UpdateVersioned(C::DbTableName(), stRow, pVersion, stError, pMembers...);
+	}
 	template <typename C>
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Delete(const std::string& sTable, const C& stRow, Error& stError) const;
 	template <typename C>
