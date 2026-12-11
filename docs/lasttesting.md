@@ -58,27 +58,6 @@ Linux 单线程首轮因文件旧 mtime 复用了不含 TRACE 解析的旧对象
 
 最终括号内流式日志版本的 `log-output` 专项在 Windows 和远程 Linux 单、多线程四路均通过，归属清理成功；覆盖前置、覆盖、摘除恢复及百分号原样输出和 printf。Windows 结果为 `.local/log-output-win-20261208/{mt,st}-atomic`，Linux 为 `~/openidea-test-results/log-restore-{mt,st}`。上述业务 `all` 对应较早版本，最终版本本次只运行该专项。
 
-## 应用启动与错误诊断验收（2026-11-27）
-
-本轮受测 HEAD `b5a27ecca98f9053d72fb851bfdde38f482def60` 加工作区改动；四路全量的 poll 基线不完全相同，不能记为拟提交树四路全量。Windows MT/ST 和远程 Linux MT 全量含本地未提交的 `oi_poll.cpp` 差异（SHA-256 `50c2e641123e266e60a3f23a9694ff9d3d30227473127c7715f57c45f2ae0016`）；远程 Linux ST 全量及其余三路定向补验使用 HEAD 版 poll（SHA-256 `5586b5860e9f783ff230c96b9111cc354c3181baaecff0920b3c5c868f91c3b9`）。
-
-- Windows MSVC x64 Release MT/ST 全量矩阵均通过，分别 25 项通过、Unix 专属 `tcp-error-rearm` 跳过；耗时 681.7/685.2 秒，CPU Intel Core i9-11900K，测后 CIM 3504 MHz。结果在 `.local/appopt-final-20261127/windows-mt`、`.local/appopt-final-20261127/windows-st`。两路均实际输出第二监听失败后释放及重启、Web 上游异常的通过标记。
-- 远程 Linux GCC 13 Release MT 的工作树全量 26/26 及 ASan/UBSan 通过，CPU Xeon Platinum 8255C，测后采样 2494.140 MHz；结果为 `~/openidea-test-results/appopt-final-mt-20261127`。HEAD 版 poll 另跑 hold、web、tcp-error-rearm 均通过，结果分别为 `~/openidea-test-results/appopt-commit-mt-hold`、`appopt-commit-mt-web`、`appopt-commit-mt-tcp`。
-- 远程 Linux GCC 13 Release ST 的拟提交树全量 26/26 及 ASan/UBSan 通过，CPU Xeon Gold 6271C，测后采样 2593.904 MHz；结果为 `~/openidea-test-results/appopt-commit-st-20261127`。其中 hold、web、tcp-error-rearm 均通过。
-- Windows MT/ST 的拟提交树 hold、web 业务均通过，结果在 `.local/appopt-commit-windows-{mt,st}-{hold,web}`。ST hold 矩阵的配置探针一次返回 41 但输出为空，web 矩阵重测通过；独立重复两种参数顺序各 100 次时，`--test-hooks --config` 出现 2 次相同空输出，原因未确认，证据在 `.local/appopt-commit-windows-st-config-repeat.json`。
-- 首轮四路因第二监听失败进程的预期非零退出被清理器误判而失败；修复后第二轮业务均通过，但旧安全单测未 mock 新增探针而失败。更新 mock 后上述最终矩阵和定向检查通过，原结果保留。四路前后按归属清理通过。
-- 四路业务 Redis 用例均通过；安全脚本单元测试中未传 Redis 可执行文件的单项跳过不是业务 Redis 跳过。本轮 Windows、Linux MT/ST 均未运行 MySQL 或静态路由专项。Linux 两路全量运行 ASan/UBSan；Windows 不运行该 Linux 探针。
-
-## 日志文件与测试工具复验（2026-11-26，本轮矩阵未四路通过）
-
-本轮四路业务 `all` 均通过，日志跨日、断连合同、慢盘和写满定向用例也在 Windows、远程 Linux 的单/多线程通过；不能据此把四路矩阵记为全量通过。此前「全量」记录保留。
-
-- Windows MT 矩阵通过，耗时 672.1 秒；ST 业务全量通过，但矩阵因 `parallel-lane-tests` 的真实 robocopy 同时间戳覆盖失败而失败，耗时 694.5 秒。结果在 `.local/todo8-stable-windows-mt` 和 `.local/todo8-stable-windows-st`；Windows CPU 为 Intel Core i9-11900K，测试中 CIM 3504 MHz。修复后工具单项两模式另行通过，不抹去原矩阵失败。
-- 远程 Linux MT/ST 的 26 项业务、MySQL、静态路由和 ASan/UBSan 通过，但两路 `test-safety` 在 Python 3.12 因静态嵌套层数过多而失败，矩阵 `passed=false`、`completed=false`。MT/ST 修复后 safety 单独均通过（各 48 项，3 跳过），清理通过；ST 日志为 `st-safety-retest-20261126.log`。两机 localhost 双栈回退子检查因地址族环境受限未覆盖。MT CPU Xeon Platinum 8255C 2494.140 MHz，ST CPU Xeon Gold 6271C 2593.904 MHz；结果分别为 `mt-closure-full-20261126-194746`、`st-closure-full-20261126-194801`。
-- 两平台各路归属清理通过。Windows 真 MySQL 和静态路由两模式通过，记录在 `.local/mysql-final-windows-mt`、`.local/mysql-final-windows-st`。Windows ST 的阻塞唤醒专项为 100000 样本，trace 和 native 完整，结果含 `wake-metrics.json`；本轮不以不同机器的耗时设阈值。
-- 唤醒性能单线程专项：远程 Linux 的 100000 次串行空任务三轮平均分别为 13.590、13.840、13.800 微秒；真 MySQL 的 `mysql_direct_finish_to_resume` 为 1000 样本，p50/p95/p99 分别 15.241/25.457/32.247 微秒，逐段结果在 `st-wake-20261126-200353`。Windows ST 同一轮的串行空任务平均 39.265 微秒；独立 trace 的 `trace_total` p50/p95/p99 为 36.1/69.2/96.5 微秒。串行整链与独立打点采样分别记录，不将两者相减或混为同一测量。
-- Windows `web-stop` 单/多线程各做两轮 control、idle、stop：control 每轮完整接收 9437184 字节；idle 零退出后收到 RST；活跃响应停服每轮收到 8185 字节后 RST，诊断失败。结果位于 `.local/webstop-final-windows-mt`、`.local/webstop-final-windows-st`。这是旧版已观察行为；现已确定有界排空合同，新行为的验收以当次结果为准。
-
 ## 全量（2026-12-11，提交 bb07983）
 
 受测提交 `bb07983eca2bf37ca1f9da2e78838fe84e5eca3b`。四路均干净重编，启用测试钩子，矩阵汇总均通过；测试前后按归属清理成功。Windows 两份隔离副本排除了 `.codex`，状态仅显示其钩子配置删除，源码与提交一致。
@@ -92,36 +71,9 @@ Linux 单线程首轮因文件旧 mtime 复用了不含 TRACE 解析的旧对象
 
 Windows 跳过的是 Unix 专属 `tcp-error-rearm`；Linux 两路矩阵均包含 ASan。两台 Linux 的 localhost 仅解析出 IPv4，双地址族回退子项因环境阻塞，显式 IPv6 主机检查通过。四路均实际输出 `hold done bad=0`。真 MySQL 和静态注册专项另见上方记录，与本次业务全量分开执行。
 
-## 收包额度与解码预算复验（2026-11-25 晚，历史记录）
+WSL 同提交单、多线程业务全量各 28/28 及 ASan 通过，矩阵 `passed=true`、`completed=true`；CPU 为 Ryzen 7 9800X3D，后续协程和回声专项时 `/proc/cpuinfo` 采样均为 4699.914 MHz，并非全量运行时读数。结果在 `.local/perf-bb07983/wsl-all/`，采样在 `.local/perf-bb07983/wsl-{mt,st}-*-cpu.log`。Windows clang-format 检查通过，共检查 261 个文件，日志在 `.local/perf-bb07983/windows/clang-format.log`。
 
-2026-12-11 对提交 `bb07983` 的当前复验：Windows 和远程 Linux 单、多线程的正式 Hold 及 RPC 限额、Redis 超长拒绝专项均重新通过；WSL 单、多线程全量也包含并通过这些检查。六路均输出配置接收限额和二进制容器标记，140 万个字符串计入解码预算的开销为 84000000 字节（`charged`），对应帧长 44800326 字节，结果 `code=0 bad=0`。RPC 默认限额 67108872/67108873 字节、配置限额 1048576/1048577 字节，以及 Redis 超过 1048576 字节拒绝均通过。证据在 `.local/perf-bb07983/windows/`、`.local/perf-bb07983/linux-{mt,st}/` 和 `.local/perf-bb07983/wsl-all/`。下述 2026-11-25 的注错与清理失败属于历史实验，本次没有重复注错，也没有复现该次清理失败。
-
-受测 HEAD `1ce19f1a4c33b1751b80dd2b583801f388dcd835` 加工作区改动：默认接收额度恢复 64 MiB + 8、解码预算取 max(64 MiB, 4 × 帧上限)、redisserver 超限拒绝日志、`test_config_macros.py` 在 Linux 固定 g++-13，以及对应用例与文档。四路都由 `tools/parallel_matrix.py` 跑 `--case all`，同时开跑同一份源码。Linux 用本机 WSL（Ubuntu 20.04，GCC 13.1），不是远程机器；WSL 自带 OpenSSL 1.1.1，按 [testing.md](testing.md) 第 2 节用 `/root/opt/openssl-3.0.18` 静态链接。
-
-| 平台 | 线程 | CPU | 频率读数 MHz | `all` 结果 | 矩阵状态 | 耗时 |
-| --- | --- | --- | --- | ---: | --- | --- |
-| Windows | 多线程 | Intel Core i9-11900K | 未另采 | **21/22，失败** | registry 业务 PASS 后临时目录清理 WinError 5；exit=1、passed=false、completed=false | 582.7 秒 |
-| Windows | 单线程 | Intel Core i9-11900K | 未另采 | 22/22 | exit=0、passed=true、completed=true | 609.8 秒 |
-| WSL Linux | 多线程 | Intel Core i9-11900K | 3503.997（`/proc/cpuinfo` 采样） | 22/22 | exit=0、passed=true、completed=true | — |
-| WSL Linux | 单线程 | Intel Core i9-11900K | 3503.997（同上） | 22/22 | exit=0、passed=true、completed=true | — |
-
-2026-11-25 四路都出现当时新断言的成功标记：`hold decode budget scaled words=1400000 charged=84000000 frame=44800326 code=0 bad=0`、`hold receive limit configured receive=1048576 frame=1048568 load=0`、`rpc default receive exact=67108872 over=67108873 PASS`、`rpc configured receive exact=1048576 over=1048577 PASS`、`redis oversized command rejected limit=1048576 PASS`、`hold batch bind failure caught=1 registered=1 submits=1 drops=1 elapsed=... bad=0`，以及汇总小预算边界、16 MiB 放大和 6000 字节容量检查的 `hold binary container bad=0`。
-
-失败路径：把 `SetDecodeBudget` 那一行临时去掉、其余不变，Windows 多线程 hold 输出 `hold decode budget scaled ... code=-1 bad=1`，服务端 `decode_request ... reason=ParserException`，用例失败；恢复后通过。
-
-**Windows MT 清理失败边界**：`registry PASS seconds= 0.23` 之后 `TemporaryDirectory.cleanup` 删除 `oi-regression-p0-f5oql9zw\bin\ipcclient.exe` 报 `[WinError 5]`，其后 `udp`、`multi`、`local`、`web`、`web-coro` 业务均 PASS。目录留存 25 文件、30,978,331 字节；事后 CIM 无该目录下的进程，独占打开 `ipcclient.exe` 成功，只说明事后无持续占用，报错瞬间的占用者未取到。结果目录：`.tmpfiles/win-par/`、`.tmpfiles/wsl-par2/`（工作区临时目录，不入库）。
-
-2026-11-25 该轮未跑 ASan、coro、mysql、registry-static。
-
-## 最终排版后复验（2026-11-25，历史记录）
-
-2026-12-11 当前提交的 Windows clang-format 检查通过，检查 261 个文件，结果在 `.local/perf-bb07983/windows/clang-format.log`；它不改变下方历史失败的结论。WSL 的同提交单、多线程业务全量各 28/28 及 ASan 通过，矩阵 `passed=true`、`completed=true`；CPU 为 Ryzen 7 9800X3D，后续协程和回声专项时 `/proc/cpuinfo` 采样均为 4699.914 MHz，非全量运行时读数。结果在 `.local/perf-bb07983/wsl-all/`、采样在 `.local/perf-bb07983/wsl-{mt,st}-*-cpu.log`。这与下述 2026-11-25 Windows 清理失败是不同轮次。
-
-当时 Windows ST、远程 Linux MT/ST 三路 22/22，Windows MT 21/22。
-
-**Windows MT 清理失败**：registry 业务 PASS 后，`TemporaryDirectory.cleanup` 删除临时客户端 exe 报 `[WinError 5] Access is denied`；官方前后归属清理均 exit=0、残留进程数 0，但不能抵消目录清理失败。保留目录 `C:/Users/Admin/AppData/Local/Temp/oi-regression-p0-cs6eqfri`，**25 文件、30,969,999 字节（约 30.97 MB）**。事后 5 个归属 PID 均不存在、CIM 无同目录进程，非只读且 ACL FullControl，独占读/DELETE 开句柄成功、Restart Manager 无占用者；只证明事后无持续占用，**报错瞬间原因未知**，不猜杀毒、不视为已修。身份与留存证据见 [main-vs-tested](<C:/Users/Admin/openidea-test-results/resume-20261125-final/par-windows-mt/main-vs-tested.json>)、[lane-after-identity](<C:/Users/Admin/openidea-test-results/resume-20261125-final/par-windows-mt/lane-after-identity.json>)、[source-after](<C:/Users/Admin/openidea-test-results/resume-20261125-final/par-windows-mt/source-after.json>)、[retained-registry-directory](<C:/Users/Admin/openidea-test-results/resume-20261125-final/par-windows-mt/retained-registry-directory.json>)。不改脚本、不再重跑刷绿。
-
-**其他门禁边界**：全仓 clang-format 18.1.8 检查仍有 **13 份 HEAD 既有格式失败**，不能声称全仓格式通过。
+Windows 和远程 Linux 单、多线程的正式 Hold、RPC 限额及 Redis 超长拒绝专项均重新通过；WSL 单、多线程全量也包含并通过这些检查。六路均输出配置接收限额和二进制容器标记：140 万个字符串计入解码预算的开销为 84000000 字节（`charged`），对应帧长 44800326 字节，结果 `code=0 bad=0`。RPC 默认限额 67108872/67108873 字节、配置限额 1048576/1048577 字节，以及 Redis 超过 1048576 字节拒绝均通过。证据在 `.local/perf-bb07983/windows/`、`.local/perf-bb07983/linux-{mt,st}/` 和 `.local/perf-bb07983/wsl-all/`。
 
 ## 显式用例
 
@@ -130,25 +82,6 @@ Windows 跳过的是 Unix 专属 `tcp-error-rearm`；Linux 两路矩阵均包含
 - 数据库：Windows 和远程 Linux 单、多线程的真实 MySQL 功能及夹具内 `registry-static` 均通过；每路比较 316 条语句、102 次写后镜像、两个竞争闸门和两张最终表。日志位于 `.local/perf-bb07983/windows/`、`.local/perf-bb07983/linux-st/` 和 `.local/perf-bb07983/linux-mt/`。
 - 时间轮与配置：Windows 和远程 Linux 单、多线程重新运行 Hold，时间轮积压依次为 1/2/3，边界 18 次且 `bad=0`。Windows 和远程 Linux 单、多线程的配置宏通过；Windows 和远程 Linux 单、多线程两个定时器整数键的非法值及缺省启动通过。远程 Linux 多线程的参数和旧线程键检查也通过。WSL 单、多线程的两个非法整数键与缺省启动均通过。证据在上述平台目录及 `.local/perf-bb07983/wsl-{mt,st}-timer-config.log`。
 - HTTP 与注册发现：Windows 和远程 Linux 单、多线程重新运行 Web 和注册发现并通过。远程 Linux 默认 localhost 仅有 IPv4，双地址族回退受环境限制，显式 IPv6 检查通过；两台机器隔离 mount namespace 均因 uid_map 不允许写入而失败，未修改全局 hosts。WSL 在隔离 mount namespace 内受控解析为 IPv6、IPv4，IPv4-only 服务收到首请求，单线程 2.9 ms、多线程 3.2 ms，两路正式 Web 均通过；宿主 hosts 前后哈希一致。未采集系统调用跟踪，该结果只证明解析顺序与最终业务成功。证据在 `.local/perf-bb07983/linux-{mt,st}/` 和 `.local/perf-bb07983/wsl-dual/`。
-
-### 回归验收专项（2026-11-25 早先历史记录，当时未重跑）
-
-Windows 多线程和单线程的 `coro` 定向用例均完成 10 万次挂起唤醒、100 万个空任务并报告 `bad=0`；Windows 单线程实际计数为 held=100000、wake=100000、done=1000000。Windows HTTP 保留响应缓冲的故障负例输出 `retained=63 bad=1`。Linux 单线程启用测试钩子后，唤醒分段七项各有 100000 个样本；删除标记后实际运行失败，随后恢复 OFF 构建。上述专项独立于全量 22 项。
-
-
-### 时间轮、HTTP 与配置定向验证（2026-11-24）
-
-2026-11-24 该轮不是同一最终源码的四路全量。旧时间轮级联语义的对照出现目标 tick 20、实际 tick 21；新版边界回归检查 18 次准点执行且不重入，Linux 多线程输出 `hold timer boundaries phase=3 calls=18 bad=0`。Windows 的 localhost 双栈回退专项耗时 868.8 ms；两台远程 Linux 的 localhost 只解析到 IPv4，不能在这两台验证双栈回退。
-
-较早的 Linux 多线程、单线程各跑了 22 项业务全量以及 MySQL 和静态注册发现；MySQL 的行映射、行操作和客户端检查均为 `bad=0`。多线程那轮安全检查因测试脚本语法失败，修正后使用相同 Redis 配置单独重跑 45 项通过，原矩阵汇总仍为失败；单线程矩阵汇总通过。这两轮早于最后的配置读取调整，不能当作最终源码全量。
-
-随后对最终直接读取实现做定向验收：Linux 两种线程模式的配置宏兼容和整数越界测试、两个定时器整数配置非法值的启动拒绝及缺省启动均通过；多线程另验证旧线程键拒绝和时间轮专项，均通过。
-
-Linux 单线程旧续期行为对照使用同一正式积压探针、50ms tick，以测试访问回拨单调时间基点 220ms：三次 Update 后的累计回调数为 `3/3/3`，首次补跑三次，探针输出 `bad=1`、退出 255。新版 Linux 多线程与单线程分别输出 `first=1 second=2 final=3 child_first=0 child=1 stop=1 ticks=1/6 bad=0`：每次 Update 后累计次数依次为 1、2、3，首次回调新登记的 1ms 定时器不在首次 Update 补跑，Stop 只执行一次。探针在首次回调中实际等待 60ms；此定向故障注入不代表生产 poll 线程允许阻塞。
-
-2026-11-21，同一工作区跑了不进 `--case all` 的协程、数据库和序列化。都是退出码 0。这不是全量。2026-11-21 该轮回声没有重跑。Linux 用记录中的远程机器。本机 Windows 频率沿用上面全量记录的 CIM 值，2026-11-21 该轮没有另采。
-
-数据库功能用例四路都是 `mysql row mapping bad=0`、`mysql rows bad=0`、`mysql done bad=0`。
 
 <a id="latest-blocking-wake"></a>
 ### 唤醒路径拆分（2026-12-11，单线程）

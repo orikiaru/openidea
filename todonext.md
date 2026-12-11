@@ -57,7 +57,7 @@
 
 ## D. 外围工具、规则与检查覆盖
 
-- **13 文件存量格式失败与 AST 缺依赖**：事实边界见 [历史报告](<docs/lasttesting.md#最终排版后复验2026-11-25历史记录>)；2026-11-12 缺 Python clang/libclang，规则自身 9 项通过不能替代实际 AST 扫描。延期：规范化不混近期正确性定位；下次规则批次前持久安装依赖，按 [命名检查入口](<tools/check_field_names.py>)及编译数据库扫描、区分存量，固定 clang-format 18.1.8 并审核批量 diff，不能称全仓格式已过。
+- **13 文件存量格式失败与 AST 缺依赖**：事实边界见 [历史报告](<https://github.com/orikiaru/openidea/blob/bb07983eca2bf37ca1f9da2e78838fe84e5eca3b/docs/lasttesting.md#L110>)；2026-11-12 缺 Python clang/libclang，规则自身 9 项通过不能替代实际 AST 扫描。延期：规范化不混近期正确性定位；下次规则批次前持久安装依赖，按 [命名检查入口](<tools/check_field_names.py>)及编译数据库扫描、区分存量，固定 clang-format 18.1.8 并审核批量 diff，不能称全仓格式已过。
 - **机械规则**：[历史规则清单](<docs/review-20261124.md#61-规则机械项>)保留 test_rpc_pending 三处默认捕获、生成器与三个模块 main 默认捕获、test_rpc_output/test_rpc_service 的 `||` 多 co_await、timer-before-init 引栈负例。延期：统一规则批次做，相关文件下次改动时优先同步修正（防继续复制），核对真实生命周期/失败路径；生成器要改源再生成，负例不能依赖「一定拒绝」而留下悬空引用。
   - 11-26 复核：上述默认捕获仍在（[main.cpp](<modules/ipcclient/src/main.cpp#L214>)，test_rpc_pending 的 [169](<modules/ipcclient/src/test_rpc_pending.cpp#L169>)、[632](<modules/ipcclient/src/test_rpc_pending.cpp#L632>)、[636](<modules/ipcclient/src/test_rpc_pending.cpp#L636>)、[655](<modules/ipcclient/src/test_rpc_pending.cpp#L655>) 行）。新增两处同类：[test_schedule](<modules/ipcclient/src/test_schedule.cpp#L59-L67>) `StartTask` 引用捕获栈上变量且未在本帧 await（靠后续循环等完成，目前不悬挂）；[test_blocking](<modules/ipcclient/src/test_blocking.cpp#L398>) 把左值 `pProbe` 直接交给 `RunBlocking`。
 - **clock 注入有效性**：[历史弱断言](<docs/review-20261125.md#4-新增-p2p3测试有效性>)未核对 so 存在、加载与实际时间偏移。延期：不塞进近期关键假绿批；**下次 clock 专项之前必须先证明注入生效**，失效要失败而非 PASS，不放宽业务断言。
