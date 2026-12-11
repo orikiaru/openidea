@@ -1,4 +1,5 @@
 #include "oi_db_query.h"
+#include "oi_json_wire.h"
 #include <charconv>
 #include <cmath>
 #include <iterator>
@@ -38,7 +39,7 @@ std::string BoundSql::MySqlLiteral(std::string_view sBytes, bool bBinary)
 
 std::string BoundSql::ToMySqlScript() const
 {
-	if (sSql.empty())
+	if (sSql.empty() || !Rpc::ValidJsonUtf8(sSql))
 	{
 		return {};
 	}
@@ -77,8 +78,10 @@ std::string BoundSql::ToMySqlScript() const
 			break;
 		}
 		case ParameterType::Text:
+			sValue = MySqlLiteral(stValue.sBytes, !Rpc::ValidJsonUtf8(stValue.sBytes));
+			break;
 		case ParameterType::Binary:
-			sValue = MySqlLiteral(stValue.sBytes, stValue.iType == ParameterType::Binary);
+			sValue = MySqlLiteral(stValue.sBytes, true);
 			break;
 		default:
 			return {};

@@ -9,6 +9,7 @@ set(MODULE_SRCS
         src/test_db.cpp
         src/test_db_query.cpp
         src/test_db_sql.cpp
+        src/test_db_script.cpp
         src/test_db_query_fixture.cpp
         src/test_db_relations.cpp
         src/test_db_transaction.cpp
@@ -47,6 +48,7 @@ set(MODULE_SRCS
     )
 #可执行程序
 add_executable(ipcclient ${MODULE_SRCS})
+target_include_directories(ipcclient PRIVATE ${BASE_LIB_PATH}/db/src)
 include(oi_module_components.cmake)
 
 #头文件目录

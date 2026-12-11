@@ -107,7 +107,7 @@ class QueryRowLock
 		auto pConnection = std::move(m_pConnection);
 		return pConnection->ExecuteControl("ROLLBACK", stError);
 	}
-	OI::Coro::TaskResult<int32_t> WaitAndRelease(const std::string& sTable, uint64_t& iWaiters, OI::Db::Error& stError)
+	OI::Coro::TaskResult<int32_t> WaitForCount(const std::string& sTable, uint64_t iExpected, uint64_t& iWaiters, OI::Db::Error& stError)
 	{
 		using OI::Thread::BlockingType;
 		const auto iDeadline = OI::Timer::SteadyMilliseconds() + 8000;
@@ -117,7 +117,7 @@ class QueryRowLock
 			do
 			{
 				iCode = co_await OI::Coro::RunBlocking(BlockingType::Mysql, &QueryRowLock::WaiterCount, *this, sTable, iWaiters, stError);
-				if (iCode != OI_OK || iWaiters == 2)
+				if (iCode != OI_OK || iWaiters == iExpected)
 				{
 					break;
 				}
@@ -128,16 +128,21 @@ class QueryRowLock
 		{
 			iCode = OI_ERR_FAIL;
 		}
+		if (iCode == OI_OK && iWaiters != iExpected)
+		{
+			co_return OI_ERR_TIMEOUT;
+		}
+		co_return iCode;
+	}
+	OI::Coro::TaskResult<int32_t> WaitAndRelease(const std::string& sTable, uint64_t& iWaiters, OI::Db::Error& stError)
+	{
+		const int32_t iCode = co_await WaitForCount(sTable, 2, iWaiters, stError);
 		OI::Db::Error stRelease;
-		const int32_t iRelease = co_await OI::Coro::RunBlocking(BlockingType::Mysql, &QueryRowLock::Release, *this, stRelease);
+		const int32_t iRelease = co_await OI::Coro::RunBlocking(OI::Thread::BlockingType::Mysql, &QueryRowLock::Release, *this, stRelease);
 		if (iRelease != OI_OK)
 		{
 			stError = std::move(stRelease);
 			co_return iRelease;
-		}
-		if (iCode == OI_OK && iWaiters != 2)
-		{
-			co_return OI_ERR_TIMEOUT;
 		}
 		co_return iCode;
 	}
@@ -192,6 +197,7 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckQueryFixture(OI::Db::Client& stMysql,
 			{
 				auto stRow = MakeFullRow();
 				stRow.iId = 6101 + static_cast<int64_t>(iIndex);
+				stRow.bActive = stRow.iId != 6102;
 				stRow.iCount = iIndex < 2 ? 5 : 7;
 				stRow.sName = vNames[iIndex];
 				stRow.sArticle.assign(65536, 'x');
@@ -311,6 +317,12 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckQueryWrites(OI::Db::Client& stMysql, 
 		}
 	}
 	auto stFirstTask = stTable.Where(stReady).ExecuteUpdate(stChanges, iAffected, stError, &DbSample::bActive, &DbSample::sName);
+	if (bProbeWaiters)
+	{
+		uint64_t iFirstWaiter = 0;
+		iCode = co_await stGate.WaitForCount(sTable, 1, iFirstWaiter, stGateError);
+		Expect(iBad, iCode == OI_OK, "first claimant queued before the second claimant");
+	}
 	auto stSecondTask = stOther.Set<DbSample>(sTable).Where(stReady).ExecuteUpdate(stOtherChanges, iOtherAffected, stOtherError, &DbSample::bActive, &DbSample::sName);
 	if (bProbeWaiters)
 	{
@@ -369,6 +381,11 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckQueryDeadlock(OI::Db::Client& stMysql
 	auto fnBatch = [&sUpdate, &sShared](const std::string& sName, int64_t iFirst, int64_t iSecond)
 	{
 		OI::Db::Batch stBatch;
+		if (iFirst == 7103)
+		{
+			// 让两笔事务回滚成本不同，同一组输入可在绑定与脚本两路重现相同的死锁胜者。
+			stBatch.AddExpectAffected(1, sUpdate, {"first-pending", iFirst});
+		}
 		stBatch.AddExpectAffected(1, sUpdate, {sName, iFirst});
 		stBatch.Add(sShared, {7101});
 		stBatch.AddExpectAffected(1, sUpdate, {sName, iSecond});
@@ -392,7 +409,8 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckQueryDeadlock(OI::Db::Client& stMysql
 	const auto& stLost = bFirstWon ? stSecondError : stFirstError;
 	const int32_t iLost = bFirstWon ? iSecond : iFirst;
 	Expect(iBad, (iFirst == OI_OK || iSecond == OI_OK) && iLost == OI_ERR_BUSY && stLost.iNativeCode == 1213 && stLost.sSqlState == "40001" && stLost.sStage == "execute" && !stLost.stCleanup.bFailed, "exactly one native deadlock victim");
-	Expect(iBad, vWon.size() == 3 && vWon.front().iAffected == 1 && vWon.back().iAffected == 1 && vLost.size() == 1 && vLost.front().iAffected == 49, "winner output complete, victim output untouched");
+	const size_t iWinnerSteps = bFirstWon ? 4 : 3;
+	Expect(iBad, vWon.size() == iWinnerSteps && vWon.front().iAffected == 1 && vWon.back().iAffected == 1 && vLost.size() == 1 && vLost.front().iAffected == 49, "winner output complete, victim output untouched");
 	const auto stRows = stMysql.Set<DbSample>(sTable).Where(OI::Db::Cond(&DbSample::iId).In({7103, 7104})).OrderBy(&DbSample::iId);
 	std::vector<std::string> vNames;
 	iCode = co_await stRows.Select(&DbSample::sName).ToList(vNames, stGateError);

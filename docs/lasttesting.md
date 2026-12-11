@@ -2,6 +2,12 @@
 
 全量四组都通过时，改写下面的「全量」，只留最近一次。写明日期、平台、线程模式、通过项数，以及机器的 CPU 型号和实测频率。只跑了部分用例不要写成全量通过。操作步骤仍在 [testing.md](testing.md)。
 
+## 数据库脚本回放专项（2026-12-11）
+
+Windows 和 Linux 多线程、单线程四路各配对 285 条语句、86 次写后全表及 2 张最终存留表，并覆盖两个锁场景。四路 SQL 导出 CLI 在两种转义模式下均命中非 UTF-8 字符串对应的 31 号行，`registry-static` 均通过，测试前后归属清理成功。Windows 多线程恢复时强制重编，消除了旧对象。最终日志为 Windows `.local/db-restored-force-windows-mt.log`、`.local/db-restored-windows-st.log`，Linux `.local/mysql-linux-latest/mt-mysql.log`、`.local/mysql-linux-latest/st-mysql.log`；Linux 两路 summary 和 cleanup 同在结果目录。本轮为数据库专项，未运行全仓 `all`。
+
+负对照：Windows 单线程仅恢复旧布尔输出时编译报 C2664，证据为 `.local/db-negative-windows-st-build.log` 第 273 行；多线程仅恢复旧 Text 编码时，原生绑定路径通过，脚本回放失败并命中非 UTF-8 行断言，证据为 `.local/db-negative-windows-mt.log` 第 96 行。当前 Python 反例检查覆盖原始参数类型与顺序、缺步骤、相同输入第 2 次结果交换、错行，以及 NULL 与空串等。
+
 ## 显式事务、SQL 导出与关联分页专项（2026-12-10）
 
 受测版本为 `3683795` 加本轮工作区改动。Windows MSVC 单线程和多线程、Linux GCC 13 单线程和多线程四路均通过 MySQL 8.4.13 专项及 `registry-static`；四路测试前后按进程归属清理通过。SQL 导出 CLI 在两种转义模式下均通过，四路事务、原子表达式、关联分页及 SQL 导出分组均为 `bad=0`。这是数据库专项，不代表全仓 `all` 通过。

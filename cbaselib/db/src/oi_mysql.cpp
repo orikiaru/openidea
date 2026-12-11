@@ -1,5 +1,5 @@
 #include "oi_mysql.h"
-#include "oi_db_driver.h"
+#include "oi_mysql_native.h"
 #include "oi_errno.h"
 #include "oi_lock.h"
 #include <mysql.h>
@@ -136,7 +136,7 @@ int32_t SqlStatus(const OI::Db::Error& stError)
 	}
 }
 
-class MysqlConnection final : public OI::Db::Connection
+class MysqlConnection final : public NativeConnection
 {
 	std::shared_ptr<Runtime> m_pRuntime;
 	MYSQL* m_pMysql;
@@ -187,6 +187,20 @@ class MysqlConnection final : public OI::Db::Connection
 		return true;
 	}
 	int32_t Execute(const OI::Db::BoundSql& stBoundSql, OI::Db::Result& stResult, OI::Db::Error& stError) override
+	{
+		return ExecutePrepared(stBoundSql, stResult, stError, false, m_stConfig);
+	}
+	int32_t ReadProcedure(const OI::Db::BoundSql& stBoundSql, OI::Db::Result& stResult, OI::Db::Error& stError) override
+	{
+		return ExecutePrepared(stBoundSql, stResult, stError, true, m_stConfig);
+	}
+	int32_t ReadTableImage(const OI::Db::BoundSql& stBoundSql, OI::Db::Result& stResult, OI::Db::Error& stError) override
+	{
+		return ExecutePrepared(stBoundSql, stResult, stError, false, Config{});
+	}
+
+  private:
+	int32_t ExecutePrepared(const OI::Db::BoundSql& stBoundSql, OI::Db::Result& stResult, OI::Db::Error& stError, bool bProcedure, const Config& stLimits)
 	{
 		stError.sDatabase = m_stConfig.sDatabase;
 		auto& stThread = GetThreadState(m_pRuntime);
@@ -315,9 +329,9 @@ class MysqlConnection final : public OI::Db::Connection
 			const unsigned int iCount = mysql_num_fields(stMetadata.pResult);
 			MYSQL_FIELD* pFields = mysql_fetch_fields(stMetadata.pResult);
 			size_t iBytes = 0;
-			auto fnCharge = [this, pBytes = &iBytes](size_t iSize) -> bool
+			auto fnCharge = [pLimits = &stLimits, pBytes = &iBytes](size_t iSize) -> bool
 			{
-				if (iSize > m_stConfig.iMaxResultBytes - *pBytes)
+				if (iSize > pLimits->iMaxResultBytes - *pBytes)
 				{
 					return false;
 				}
@@ -328,7 +342,7 @@ class MysqlConnection final : public OI::Db::Connection
 			constexpr size_t iNodeOverhead = 4 * sizeof(void*);
 			constexpr size_t iColumnBytes = sizeof(ResultBind) + sizeof(MYSQL_BIND) + sizeof(decltype(OI::Db::QuerySource::mColumns)::value_type) + iNodeOverhead;
 			if (!fnCharge(sizeof(OI::Db::QuerySource)) || !fnCharge(m_stConfig.sDatabase.size()) ||
-			    iCount > m_stConfig.iMaxResultBytes / iColumnBytes || !fnCharge(static_cast<size_t>(iCount) * iColumnBytes))
+			    iCount > stLimits.iMaxResultBytes / iColumnBytes || !fnCharge(static_cast<size_t>(iCount) * iColumnBytes))
 			{
 				m_bHealthy = false;
 				SetError(stError, "result_limit", 0, nullptr);
@@ -401,7 +415,7 @@ class MysqlConnection final : public OI::Db::Connection
 				{
 					return fnFail("fetch");
 				}
-				if (stOutput.vRows.size() >= m_stConfig.iMaxRows ||
+				if (stOutput.vRows.size() >= stLimits.iMaxRows ||
 				    !fnCharge(sizeof(OI::Db::Row)))
 				{
 					m_bHealthy = false;
@@ -471,7 +485,12 @@ class MysqlConnection final : public OI::Db::Connection
 		{
 			return fnFail("metadata");
 		}
-		const int iNext = mysql_stmt_next_result(stGuard.pStatement);
+		int iNext = mysql_stmt_next_result(stGuard.pStatement);
+		// 单结果集的存储过程在行集后还有一个完成状态包。
+		if (bProcedure && iNext == 0 && mysql_stmt_field_count(stGuard.pStatement) == 0)
+		{
+			iNext = mysql_stmt_next_result(stGuard.pStatement);
+		}
 		if (iNext != -1)
 		{
 			m_bHealthy = false;
@@ -481,8 +500,14 @@ class MysqlConnection final : public OI::Db::Connection
 		stResult = std::move(stOutput);
 		return OI_OK;
 	}
-	// MySQL 不支持用预处理协议发 BEGIN（原生错误 1295，8.0 和 8.4 实测），事务控制统一走文本协议。
+
+  public:
 	int32_t ExecuteControl(std::string_view sSql, OI::Db::Error& stError) override
+	{
+		OI::Db::Result stResult;
+		return ExecuteText(sSql, stResult, stError);
+	}
+	int32_t ExecuteText(std::string_view sSql, OI::Db::Result& stResult, OI::Db::Error& stError) override
 	{
 		stError.sDatabase = m_stConfig.sDatabase;
 		auto& stThread = GetThreadState(m_pRuntime);
@@ -509,7 +534,9 @@ class MysqlConnection final : public OI::Db::Connection
 		{
 			return fnFail("control");
 		}
-		// 事务控制只回 OK 包。文本协议下要把结果取干净，否则这条连接的下一条语句会报命令不同步。
+		const auto iAffected = mysql_affected_rows(m_pMysql);
+		const auto iInsertId = mysql_insert_id(m_pMysql);
+		// 文本写入和事务控制只回 OK 包。取尽状态后才交付结果。
 		for (;;)
 		{
 			MYSQL_RES* pResult = mysql_store_result(m_pMysql);
@@ -535,6 +562,9 @@ class MysqlConnection final : public OI::Db::Connection
 				return fnFail("control_result");
 			}
 		}
+		stResult = {};
+		stResult.iAffected = iAffected;
+		stResult.iInsertId = iInsertId;
 		return OI_OK;
 	}
 };

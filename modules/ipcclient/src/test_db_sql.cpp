@@ -53,14 +53,26 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckSqlExport(OI::Db::Client& stMysql, co
 	Expect(iBad, iCode == OI_OK && iCount == 5, "exported fixture writes rolled back");
 	const auto stInvalid = stMysql.Set<Row>(sTable).ToDeleteSql();
 	Expect(iBad, stInvalid.sSql.empty() && stInvalid.vParameters.empty() && stInvalid.ToMySqlScript().empty(), "invalid filter cannot export an executable delete");
+	const OI::Db::BoundSql stInvalidSql{"SELECT '\xff'", {}};
+	Expect(iBad, stInvalidSql.ToMySqlScript().empty(), "reject invalid UTF-8 in SQL statement text");
 
 	if (const char* pPath = std::getenv("OI_TEST_MYSQL_EXPORT_FILE"))
 	{
 		const auto stScriptPage = stMysql.Set<Row>("oi_export_check").Where(Cond(&Row::sName) == "a?'b").OrderBy(&Row::iId).Take(1).Select(&Row::iId).ToSql();
+		const std::string sRawName("a\0b\xff", 4);
+		const auto stRawName = stMysql.Set<Row>("oi_export_check").Where(Cond(&Row::sName) == sRawName).Select(&Row::iId).ToSql();
 		const std::string sBytes("a'\\?\0", 5);
-		const OI::Db::BoundSql stTypes{"SELECT '?',HEX(?),HEX(?),? IS NULL,CAST(? AS SIGNED),CAST(? AS UNSIGNED),?=0.125,?=1", {sBytes, OI::Db::Parameter::Binary(sBytes), nullptr, INT64_MIN, UINT64_MAX, 0.125, true}};
+		const OI::Db::BoundSql stTypes{"SELECT '?' AS literal,HEX(?) AS txt,HEX(?) AS binval,? IS NULL AS missing,CAST(? AS SIGNED) AS lo,CAST(? AS UNSIGNED) AS hi,?=0.125 AS frac,?=1 AS flag", {sBytes, OI::Db::Parameter::Binary(sBytes), nullptr, INT64_MIN, UINT64_MAX, 0.125, true}};
 		const OI::Db::BoundSql stNoParams{"SELECT 42", {}};
-		const auto sScript = stScriptPage.ToMySqlScript() + stTypes.ToMySqlScript() + stNoParams.ToMySqlScript();
+		iCode = co_await stMysql.Scalar(stScriptPage.sSql, stScriptPage.vParameters, iId, stError);
+		Expect(iBad, iCode == OI_OK && iId == 23, "bound quoted name matches the CLI fixture row");
+		iCode = co_await stMysql.Scalar(stRawName.sSql, stRawName.vParameters, iId, stError);
+		Expect(iBad, iCode == OI_OK && iId == 31, "bound non-UTF-8 name matches the full VARBINARY value");
+		iCode = co_await stMysql.Call(stTypes.sSql, stTypes.vParameters, stRaw, stError);
+		Expect(iBad, iCode == OI_OK && stRaw.vRows.size() == 1 && stRaw.vRows.front().at("txt").as_string() == "61275C3F00", "bound mixed parameter row");
+		iCode = co_await stMysql.Scalar(stNoParams.sSql, {}, iId, stError);
+		Expect(iBad, iCode == OI_OK && iId == 42, "bound zero parameter query");
+		const auto sScript = stScriptPage.ToMySqlScript() + stRawName.ToMySqlScript() + stTypes.ToMySqlScript() + stNoParams.ToMySqlScript();
 		auto fnWrite = [sPath = std::string(pPath), sScript]() -> int32_t
 		{
 			std::ofstream stFile(sPath, std::ios::binary);

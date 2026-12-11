@@ -14,6 +14,7 @@ from test_process_owner import write_owner, record_process, windows_birth, termi
 from textio import use_utf8_children
 from regression.cases import normalize_case_name
 from mysql_migration_checks import check_mysql_migrations
+from mysql_script_checks import EXPORT_ROWS, compare_replay, final_tables, load_trace, prepare_replay
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -135,6 +136,10 @@ def main():
                 check_mysql_migrations(client[:-1], env, root)
                 script_file = root / "query-export.sql"
                 env["OI_TEST_MYSQL_EXPORT_FILE"] = str(script_file)
+                native_trace = root / "bound.jsonl"
+                env.pop("OI_TEST_MYSQL_SCRIPT_REPLAY", None)
+                env["OI_TEST_MYSQL_SCRIPT_TRACE"] = str(native_trace)
+                subprocess.run(client[:-1] + ["oi_regression"], input=EXPORT_ROWS, text=True, env=env, check=True)
             command = [sys.executable, str(REPO / "tools" / "run_regressions.py"), "--case", args.case,
                        "--bin-dir", str(args.bin_dir), "--port-offset", str(args.port_offset)]
             if args.artifacts:
@@ -144,21 +149,37 @@ def main():
                 refused.bind(("127.0.0.1", 0))
                 env["OI_TEST_DB_REFUSED_PORT"] = str(refused.getsockname()[1])
                 code = subprocess.run(command, cwd=REPO, env=env, check=False).returncode
+                if code == 0 and args.case == "mysql":
+                    baseline = load_trace(native_trace)
+                    expected_tables = final_tables(client[:-1], env)
+                    prepare_replay(client[:-1], env, baseline)
+                    replay_trace = root / "replay.jsonl"
+                    replay_env = dict(env, OI_TEST_MYSQL_SCRIPT_TRACE=str(replay_trace), OI_TEST_MYSQL_SCRIPT_REPLAY="1")
+                    replay_command = command.copy()
+                    if args.artifacts:
+                        replay_command[-1] = str(args.artifacts / "script-replay")
+                    code = subprocess.run(replay_command, cwd=REPO, env=replay_env, check=False).returncode
+                    if code == 0:
+                        compare_replay(baseline, load_trace(replay_trace))
+                        replay_tables = final_tables(client[:-1], env)
+                        if expected_tables != replay_tables:
+                            changed = [name for name in expected_tables.keys() | replay_tables.keys()
+                                       if expected_tables.get(name) != replay_tables.get(name)]
+                            raise RuntimeError(f"MySQL final table contents differ: {sorted(changed)}")
+                        print(f"mysql final tables PASS: {len(replay_tables)} tables compared", flush=True)
             if code != 0:
                 return code
             if args.case == "mysql-wake":
                 return 0
             script = script_file.read_text(encoding="utf-8")
-            setup = ("CREATE TEMPORARY TABLE oi_export_check (id BIGINT PRIMARY KEY, sName VARBINARY(64));\n"
-                     "INSERT INTO oi_export_check VALUES (19,'other'),(23,'a?''b'),(29,'a?''b');\n")
-            expected = ["23", "?\t61275C3F00\t61275C3F00\t1\t-9223372036854775808\t18446744073709551615\t1\t1", "42"]
+            expected = ["23", "31", "?\t61275C3F00\t61275C3F00\t1\t-9223372036854775808\t18446744073709551615\t1\t1", "42"]
             for mode in ("", "NO_BACKSLASH_ESCAPES"):
                 replay = subprocess.run(client[:-1] + ["--batch", "--skip-column-names", "--raw", "oi_regression"],
-                                        input=f"SET SESSION sql_mode='{mode}';\n" + setup + script, text=True,
+                                        input=f"SET SESSION sql_mode='{mode}';\n" + script, text=True,
                                         encoding="utf-8", capture_output=True, env=env, timeout=30, check=True)
                 if replay.stdout.splitlines() != expected:
                     raise RuntimeError(f"MySQL exported SQL replay mismatch ({mode!r}): {replay.stdout!r}")
-            print("mysql SQL export CLI PASS: generated page, typed parameters, both escaping modes", flush=True)
+            print("mysql SQL export CLI PASS: generated page, non-UTF-8 row 31, typed parameters, both escaping modes", flush=True)
             pool = [sys.executable, str(REPO / "tools" / "run_regressions.py"), "--case", "registry-static",
                     "--bin-dir", str(args.bin_dir), "--port-offset", str(args.port_offset)]
             if args.artifacts:

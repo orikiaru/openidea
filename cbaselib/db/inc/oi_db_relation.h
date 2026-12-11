@@ -189,7 +189,8 @@ class JoinedQuery
 	using RightRow = typename R::RowType;
 	using RightValue = typename R::Value;
 	using RightOutput = std::conditional_t<Left, std::optional<RightValue>, RightValue>;
-	using Output = std::conditional_t<Projection == JoinProjection::Both, std::pair<typename L::Value, RightOutput>, std::conditional_t<Projection == JoinProjection::Left, typename L::Value, RightOutput>>;
+	using Projected = std::conditional_t<Projection == JoinProjection::Both, std::pair<typename L::Value, RightOutput>, std::conditional_t<Projection == JoinProjection::Left, typename L::Value, RightOutput>>;
+	using Output = std::conditional_t<std::same_as<Projected, bool>, int32_t, Projected>;
 	Client m_stClient;
 	BoundSql m_stSource;
 	const char* m_pRightKey;
@@ -224,7 +225,7 @@ class JoinedQuery
 		}
 	}
 
-	bool Decode(const Row& stRow, Output& stOutput) const
+	bool Decode(const Row& stRow, Projected& stOutput) const
 	{
 		if constexpr (Projection == JoinProjection::Left)
 		{
@@ -335,7 +336,7 @@ class JoinedQuery
 		vDecoded.reserve(stResult.vRows.size());
 		for (const auto& stRow : stResult.vRows)
 		{
-			Output stValue{};
+			Projected stValue{};
 			if (!stQuery.Decode(stRow, stValue))
 			{
 				stError.sStage = "decode_row";

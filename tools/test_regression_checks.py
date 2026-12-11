@@ -21,6 +21,32 @@ MULTIPART_BODY = (b"--fixture\r\nContent-Disposition: form-data; name=\"field\"\
 
 
 class RegressionChecksTest(unittest.TestCase):
+    def test_mysql_script_comparison_detects_wrong_row_and_null(self):
+        from mysql_script_checks import compare_replay
+        wait = {"sql": "SELECT n FROM performance_schema.data_lock_waits", "script": "wait",
+                "code": 0, "rows": [{"n": "32"}]}
+        write = {"sql": "UPDATE sample SET flag=? WHERE id=?", "parameters": [[1, 0], [2, 7]], "script": "write", "code": 0, "rows": [],
+                 "affected": 1, "insert_id": 0, "table": [{"id": "31", "flag": None}]}
+        read = {"sql": "SELECT flag FROM sample ORDER BY id", "parameters": [], "script": "read", "code": 0,
+                "rows": [{"flag": None}, {"flag": ""}]}
+        baseline = [write, read, wait, wait]
+        compare_replay(baseline, baseline)
+        for field, changed in (
+                ("affected", [dict(write, affected=0), read]),
+                ("count", [dict(write, parameters=[[2, 0], [2, 7]]), read]),
+                ("count", [dict(write, parameters=[[2, 7], [1, 0]]), read]),
+                ("script", [dict(write, script="different script"), read]),
+                ("table", [dict(write, table=[{"id": "32", "flag": None}]), read]),
+                ("rows", [write, dict(read, rows=[{"flag": ""}, {"flag": None}])]),
+                ("rows", [write, dict(read, rows=[{"flag": ""}, {"flag": ""}])]),
+                ("count", [write])):
+            with self.subTest(field=field, changed=changed):
+                with self.assertRaisesRegex(RuntimeError, f"step 1, fields {field},"):
+                    compare_replay(baseline, changed + [wait, wait])
+        later = dict(read, rows=[])
+        with self.assertRaisesRegex(RuntimeError, "step 2, fields rows,"):
+            compare_replay(baseline + [later, read], baseline + [read, later])
+
     def test_config_arguments_rejects_optimized_mode(self):
         script = Path(__file__).with_name("test_config_arguments.py")
         with tempfile.TemporaryDirectory() as temp:

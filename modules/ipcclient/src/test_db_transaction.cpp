@@ -3,6 +3,25 @@
 #include "oi_duration.h"
 #include "oi_log.h"
 
+namespace
+{
+using OI::RpcData::DbSample;
+OI::Coro::TaskResult<int32_t> ApplyCredit(OI::Db::Client& stClient, const std::string& sTable, const OI::Db::Predicate<DbSample>& stKey, const OI::Db::UpdateSet<DbSample>& stCredit, uint64_t& iAffected, OI::Db::Error& stError)
+{
+	OI::Db::Transaction stTx;
+	int32_t iCode = co_await stClient.BeginTransaction(stTx, stError);
+	if (iCode == OI_OK)
+	{
+		iCode = co_await stTx.Set<DbSample>(sTable).Where(stKey).ExecuteUpdate(stCredit, iAffected, stError);
+	}
+	if (iCode != OI_OK)
+	{
+		co_return iCode;
+	}
+	co_return co_await stTx.Commit(stError);
+}
+}
+
 OI::Coro::TaskResult<int32_t> TestDb::CheckExplicitTransaction(OI::Db::Client& stMysql, OI::Db::Client& stObserver, const std::string& sTable)
 {
 	using OI::Db::Cond;
@@ -110,7 +129,7 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckExplicitTransaction(OI::Db::Client& s
 	const auto iDeadline = OI::Timer::SteadyMilliseconds() + 5000;
 	do
 	{
-		iCode = co_await stObserver.Scalar(sLockedRead, {}, iStored, stError);
+		iCode = co_await stObserver.Scalar(sLockedRead + " /* scope-exit probe */", {}, iStored, stError);
 		if (iCode == OI_OK || stError.iNativeCode != 3572)
 		{
 			break;
@@ -150,8 +169,9 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckExplicitTransaction(OI::Db::Client& s
 	stCredit.SetProperty(&Row::iCount, Cond(&Row::iCount) + 1).SetProperty(&Row::sName, std::string("credit"));
 	uint64_t iOtherAffected = 0;
 	OI::Db::Error stOtherError;
-	auto stFirst = stTable.Where(stKey).ExecuteUpdate(stCredit, iAffected, stError);
-	auto stSecond = stObserverRows.ExecuteUpdate(stCredit, iOtherAffected, stOtherError);
+	// 写后的表快照要和本次加一处在同一事务内，避免在取证前就看到了另一笔加一。
+	auto stFirst = ApplyCredit(stMysql, sTable, stKey, stCredit, iAffected, stError);
+	auto stSecond = ApplyCredit(stObserver, sTable, stKey, stCredit, iOtherAffected, stOtherError);
 	iCode = co_await stFirst;
 	const auto iOtherCode = co_await stSecond;
 	Expect(iWriteBad, iCode == OI_OK && iOtherCode == OI_OK && iAffected == 1 && iOtherAffected == 1, "two database-side increments applied");

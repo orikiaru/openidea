@@ -956,19 +956,27 @@ OI::Coro::Task TestDb::Run()
 		stConfig.sUser = pUser;
 		stConfig.sPassword = pPassword;
 		stConfig.sDatabase = pDatabase;
+		const char* pTrace = std::getenv("OI_TEST_MYSQL_SCRIPT_TRACE");
+		const char* pIsolated = std::getenv("OI_TEST_MYSQL_ISOLATED");
 		std::random_device stRandom;
-		const std::string sTable = "oi_db_reg_" + std::to_string(stRandom()) + "_" + std::to_string(stRandom());
+		std::string sTable = "oi_db_reg_" + std::to_string(stRandom()) + "_" + std::to_string(stRandom());
+		if (pTrace && pIsolated && std::string_view(pIsolated) == "1")
+		{
+			m_pScriptTrace = std::make_shared<TestDbScript>(pTrace);
+			m_bScriptReplay = std::getenv("OI_TEST_MYSQL_SCRIPT_REPLAY") != nullptr;
+			sTable = "oi_db_script_fixture";
+		}
 		const std::string sQuotedTable = "`" + sTable + "`";
 		bool bTableCreated = false;
-		const auto pQueryDriver = OI::Mysql::MakeDriver(stConfig);
+		const auto pQueryDriver = TestDbScript::Driver(stConfig, m_pScriptTrace, m_bScriptReplay);
 		OI::Db::Client stMysql(pQueryDriver, 1);
 		OI::Mysql::Config stLimitedConfig = stConfig;
 		stLimitedConfig.iMaxResultBytes = 1;
-		OI::Db::Client stLimited(OI::Mysql::MakeDriver(stLimitedConfig), 1);
+		OI::Db::Client stLimited(TestDbScript::Driver(stLimitedConfig, m_pScriptTrace, m_bScriptReplay), 1);
 		auto stPageConfig = stConfig;
 		stPageConfig.iMaxRows = 2;
 		stPageConfig.iMaxResultBytes = 32768;
-		OI::Db::Client stSmall(OI::Mysql::MakeDriver(stPageConfig), 1);
+		OI::Db::Client stSmall(TestDbScript::Driver(stPageConfig, m_pScriptTrace, m_bScriptReplay), 1);
 		try
 		{
 			const std::string sRepeatedId = "SELECT CONNECTION_ID() AS id";
@@ -1114,7 +1122,7 @@ OI::Coro::Task TestDb::Run()
 					    stError.sStage.c_str(), stError.iNativeCode, vCommitResults.size());
 					++iBad;
 				}
-				OI::Db::Client stObserver(OI::Mysql::MakeDriver(stConfig), 1);
+				OI::Db::Client stObserver(TestDbScript::Driver(stConfig, m_pScriptTrace, m_bScriptReplay), 1);
 				int64_t iCommitted = -1;
 				iStatus = co_await stObserver.Scalar("SELECT COUNT(*) FROM " + sQuotedTable + " WHERE v IN (10, 11)", {}, iCommitted, stError);
 				if (iStatus != OI_OK || iCommitted != 2)

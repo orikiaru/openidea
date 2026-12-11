@@ -1,6 +1,7 @@
 #pragma once
 #include "oi_coro.h"
 #include "oi_mysql.h"
+#include "test_db_script.h"
 #include "oi_singleton.h"
 #include "oi_rpcdata_dbsample.h"
 #include <string>
@@ -33,6 +34,8 @@ class TestDb
 	OI::Coro::TaskResult<int32_t> CheckColumnTypes(OI::Db::Client& stMysql, const std::string& sTable);
 	OI::Coro::TaskResult<int32_t> ReadRequiredId(OI::Db::Client& stMysql, std::string sSql, uint32_t& iId);
 #ifdef OI_ENABLE_MYSQL
+	std::shared_ptr<TestDbScript> m_pScriptTrace;
+	bool m_bScriptReplay = false;
 	OI::Coro::TaskResult<int32_t> CheckAffectedRows(OI::Db::Client& stMysql, OI::Db::Client& stObserver, const std::string& sQuotedTable);
 	OI::Coro::TaskResult<int32_t> CheckNativeFloat(OI::Db::Client& stMysql, const std::string& sQuotedTable);
 	OI::Coro::TaskResult<int32_t> CheckDbErrors(OI::Db::Client& stMysql, const OI::Mysql::Config& stConfig);

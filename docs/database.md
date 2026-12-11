@@ -225,7 +225,7 @@ const auto& vParameters = stSql.vParameters;
 const auto sCheckScript = stSql.ToMySqlScript();
 ```
 
-`stSql.ToMySqlScript()` 返回包含实际参数值的 MySQL 检查脚本，须在独立校验会话中一次执行完整脚本。脚本会执行语句，导出更新或删除后直接执行会真正修改数据库；应选用可丢弃的测试数据和环境。脚本含实值，不要记录到日志或共享材料。无法生成脚本时返回空字符串。
+`stSql.ToMySqlScript()` 返回包含实际参数值的 MySQL 检查脚本，须在独立校验会话中一次执行完整脚本。脚本会执行语句，导出更新或删除后直接执行会真正修改数据库；应选用可丢弃的测试数据和环境。脚本含实值，不要记录到日志或共享材料。SQL 语句本身不是合法 UTF-8 时拒绝导出并返回空字符串；字符串参数含非法 UTF-8 时使用二进制字面量保留原始字节。其他无法生成脚本的情况也返回空字符串。
 
 ### 按条件更新和删除
 
@@ -307,7 +307,7 @@ if (iStatus != OI_OK)
 }
 ```
 
-`SelectLeft`、`SelectRight` 分别只取一侧；也可用 `Select` 取两侧。自连接同一行类型时，排序用 `OrderBy(成员, OI::Db::JoinSide::Left)` 或 `JoinSide::Right` 显式区分左右；后续排序同样可指定侧。分页后再排序只重排已选出的页面；需要稳定分页应指定足够的排序键。
+`SelectLeft`、`SelectRight` 分别只取一侧；也可用 `Select` 取两侧。单侧单列投影的顶层 `bool` 输出为 `std::vector<int32_t>`，值为 0 或 1；左连接右侧单列 `bool` 保持 `std::vector<std::optional<bool>>`，以区分未匹配与 false。双侧投影的 `std::pair` 内保留原字段类型，包括 `bool` 和左连接右侧的 `std::optional<bool>`。自连接同一行类型时，排序用 `OrderBy(成员, OI::Db::JoinSide::Left)` 或 `JoinSide::Right` 显式区分左右；后续排序同样可指定侧。分页后再排序只重排已选出的页面；需要稳定分页应指定足够的排序键。
 
 `GroupBy` 按一个字段分组，`Count` 返回组键与 `uint64_t` 数量，`Sum` 返回组键与总和。例如按账户 ID 统计订单数：
 
