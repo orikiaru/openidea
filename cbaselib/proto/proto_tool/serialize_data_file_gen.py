@@ -223,7 +223,10 @@ __COMPARE____JSON_METHODS____DB_METHODS__};
         for m in self.data.members:
             if not m.json_name:
                 continue
-            lines.append('        if (in.isMember("%s") && !::OI::Rpc::FromJsonValue(in["%s"], decoded.%s)) return false;' % (m.json_name, m.json_name, m.name))
+            guard = 'in.isMember("%s") &&' % m.json_name
+            if m.json_option == "required":
+                guard = '!in.isMember("%s") ||' % m.json_name
+            lines.append('        if (%s !::OI::Rpc::FromJsonValue(in["%s"], decoded.%s)) return false;' % (guard, m.json_name, m.name))
         lines.append("        *this = std::move(decoded);")
         lines.append("        return true;")
         lines.append("    }")
@@ -243,7 +246,14 @@ __COMPARE____JSON_METHODS____DB_METHODS__};
         for m in self.data.members:
             if not m.json_name:
                 continue
-            lines.append('        ::OI::Rpc::ToJsonValue(out["%s"], %s);' % (m.json_name, m.name))
+            write = '::OI::Rpc::ToJsonValue(out["%s"], %s);' % (m.json_name, m.name)
+            if m.json_option == "omitempty":
+                condition = "this->%s != 0" % m.name
+                if m.type == "std::string" or m.type.startswith(("std::vector<", "std::map<")):
+                    condition = "!this->%s.empty()" % m.name
+                lines.extend(["        if (%s)" % condition, "        {", "            " + write, "        }"])
+            else:
+                lines.append("        " + write)
         lines.append("    }")
         lines.append("    std::string ToJson() const")
         lines.append("    {")

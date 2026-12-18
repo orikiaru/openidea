@@ -216,14 +216,20 @@ def ParseMarkerGroup(lex, member):
         return None
     if lex.peek_char() == "]":
         return lex.fail("empty field markers")
+    previous = None
     while True:
         word = lex.ident()
         if word is None:
             return None
-        if word not in FIELD_MARKERS:
+        if word in ("required", "omitempty"):
+            if previous != "json":
+                return lex.fail("expected a single option immediately after json")
+            member.json_option = word
+        elif word not in FIELD_MARKERS:
             return lex.fail("unknown field marker " + word)
-        if not ApplyFieldMarker(lex, member, word):
+        elif not ApplyFieldMarker(lex, member, word):
             return None
+        previous = word
         if lex.peek_char() == ",":
             lex.punct(",")
             continue

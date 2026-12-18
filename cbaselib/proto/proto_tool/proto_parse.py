@@ -287,7 +287,7 @@ class ProtocolGen:
             return self.TypeOrdered(parsed[1], stack) and self.TypeOrdered(parsed[2], stack)
         return False
 
-    def TypeJsonOk(self, parsed, stack):
+    def TypeJsonOk(self, parsed, stack, db_json=False):
         if parsed[0] == "bad":
             return False
         if parsed[0] == "name":
@@ -300,18 +300,21 @@ class ProtocolGen:
             for member in data.members:
                 if not member.json_name:
                     continue
-                if not self.TypeJsonOk(ParseType(member.GetType()), stack):
+                if db_json and member.json_option:
+                    loginfo("dbjson cannot embed JSON field options", data.name, member.name)
+                    return False
+                if not self.TypeJsonOk(ParseType(member.GetType()), stack, db_json):
                     stack.remove(parsed[1])
                     return False
             stack.remove(parsed[1])
             return True
         if parsed[0] == "vector":
-            return self.TypeJsonOk(parsed[1], stack)
+            return self.TypeJsonOk(parsed[1], stack, db_json)
         if parsed[0] == "map":
             key = parsed[1]
             if key[0] != "name" or key[1] not in JSON_MAP_KEYS:
                 return False
-            return self.TypeJsonOk(parsed[2], stack)
+            return self.TypeJsonOk(parsed[2], stack, db_json)
         return False
 
     def IsDbScalar(self, parsed):
@@ -450,7 +453,7 @@ class ProtocolGen:
                         blob = parsed[0] in ("vector", "map") or (parsed[0] == "name" and not self.IsDbScalar(parsed))
                         if parsed[0] == "vector" and parsed[1] == ("name", "bool"):
                             blob = False
-                        if not blob or not self.TypeJsonOk(parsed, set()):
+                        if not blob or not self.TypeJsonOk(parsed, set(), db_json=True):
                             loginfo("dbjson needs a json vector, map or rpcdata proto=", data.GetName(), ",field=", member.GetName(), ",type=", member.GetType())
                             return False
                     elif not self.TypeDbOk(parsed):

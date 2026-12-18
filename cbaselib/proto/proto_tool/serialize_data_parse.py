@@ -75,6 +75,7 @@ class ClassMember:
         self.value = None
         self.seq = None
         self.json_name = None
+        self.json_option = None
         self.db_name = None
         self.no_json = False
         self.no_db = False
@@ -280,6 +281,10 @@ class SerializeData:
             if not self.has_db or member.no_db:
                 member.db_name = None
             if member.json_name:
+                if (member.json_option == "omitempty" and member.type not in DB_SCALAR_SQL
+                        and member.type != "std::string" and not member.type.startswith(("std::vector<", "std::map<"))):
+                    loginfo("json omitempty needs a scalar, string, vector or map", self.name, member.name)
+                    return False
                 if not JSON_NAME.fullmatch(member.json_name):
                     loginfo("invalid json name proto=", self.name, ",field=", member.name, ",json=", member.json_name)
                     return False

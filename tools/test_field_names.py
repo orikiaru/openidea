@@ -96,6 +96,42 @@ class FieldNamesTest(unittest.TestCase):
         self.assertEqual(plain.members[0].json_name, "iCount")
         self.assertEqual(plain.members[0].db_name, "iCount")
 
+    def test_json_options_are_directional_and_preserve_other_codecs(self):
+        source = ("rpcdata Example json db { 7 [json required] bool bFlag; "
+                  "8 [json omitempty] string sLegacy; 9 [json count, required, db n] int32_t iCount; "
+                  "10 [json, omitempty] vector<int32_t> vIds; }")
+        data = ParseProtoText(source)[0]
+        self.assertEqual([m.json_name for m in data.members], ["required", "omitempty", "count", "vIds"])
+        self.assertEqual([m.json_option for m in data.members], [None, None, "required", "omitempty"])
+        generated = SerializeDataFileGen(data).GenDataFile()
+        self.assertIn('!in.isMember("count") || !::OI::Rpc::FromJsonValue', generated)
+        self.assertIn('in.isMember("vIds") && !::OI::Rpc::FromJsonValue', generated)
+        plain = source.replace(", required,", ",").replace(", omitempty]", "]")
+        baseline = SerializeDataFileGen(ParseProtoText(plain)[0]).GenDataFile()
+        for header in (generated, baseline):
+            self.assertIn("os.WritePb(9, iCount)", header)
+        self.assertEqual(generated.split("    bool FromJson(")[0], baseline.split("    bool FromJson(")[0])
+        self.assertIn("DbTableName()", generated)
+        self.assertEqual(generated.split("DbTableName()")[-1], baseline.split("DbTableName()")[-1])
+
+    def test_invalid_json_options(self):
+        for marker in ("[required]", "[json n][omitempty]", "[json n, unknown]", "[nojson, required]",
+                       "[json n, required, required]", "[json n, omitempty, omitempty]",
+                       "[json n, omitempty, required]", "[json n, required, omitempty]",
+                       "[json n, db col, required]", "[json n, required][nojson]"):
+            self.assertIsNone(ParseProtoText("rpcdata Bad json db { 0 %s int32_t iCount; }" % marker), marker)
+        self.assertIsNone(ParseProtoText("rpcdata Bad { 0 [json n, required] int32_t iCount; }"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "options.proto"
+            child = "rpcdata Child json { 0 [json n, required] int32_t iCount; } "
+            for field, valid in (("[json c, required] Child stChild", True),
+                                 ("[json c, omitempty] Child stChild", False),
+                                 ("[json c, omitempty] Bytes stData", False),
+                                 ("[dbjson] vector<map<string, Child>> vRows", False),
+                                 ("[json rows, omitempty] [dbjson] vector<int32_t> vRows", True)):
+                path.write_text(child + "rpcdata Row json db { 0 %s; }" % field, encoding="utf-8")
+                self.assertEqual(bool(ProtocolGen(path).Gen()), valid, field)
+
     def test_container_deserialize_does_not_clear_existing_values(self):
         data = ParseProtoText("rpcdata Example { 0 vector<int32_t> vNumbers; 1 map<string, int32_t> mFlags; 2 int32_t iSibling; }")[0]
         generated = SerializeDataFileGen(data).GenDataFile()

@@ -1,5 +1,15 @@
 # 最近一次测试
 
+## 2026-12-18 JSON 专项、全量与压力结果
+
+Linux 上游容器回报：基线 `3c2fb4d` 加同一组 8 个文件，`diff HEAD` SHA-256 为 `f1776fea1830f0a6893de9f182796c4b4f76cfd870657cbb81dc939bb135f616`。Windows 工作区另含已有改动。两种生成方式的 634 份旧协议头逐字节不变。
+
+- Windows MSVC x64 Release，i9-11900K，CIM 3504 MHz：单、多线程业务全量各 27 项通过、1 项 Unix 专用跳过，进程 10/10、安全 48/48；原生 JSON 和 Hold 均 `bad=0`。单线程 MySQL 和静态路由通过，多线程 MySQL 未启动，未跑序列化压测。日志为 `retry-st/all-4000`、`retry-mt-current/all`。
+- Windows 首次退出超时且文件持有者枚举失败，串行复测通过；首次检查漏掉旧临时目录中两个进程，用户确认均为测试进程并要求终止后，已核对 PID、创建时间和完整路径，终止并确认退出及原端口释放。单线程遇到 10048 后改用 4000 端口偏移通过。
+- Linux Ubuntu 24、GCC 13.3、Unix Makefiles、MySQL 8.0.36、Redis 7.0.15，Xeon Gold 6348 实读 2593.904 MHz：干净副本在临时容器独立 `::1` 中运行 `test_matrix.py --case all --mysqld`，多线程 24/24 步、28/28 业务、550 秒，单线程 23/23 步、28/28 业务、545 秒；ASan/UBSan、真实 MySQL 和 Hold JSON 校验均通过，`bad=0`，汇总 `passed=true completed=true`。初轮开发容器禁用 IPv6，Ninja 缺少 `link.txt`。结果在 `fresh-{mt,st}/results/` 和 `final-evidence.json`。
+- 协程压力均为挂起和唤醒各 100000、完成 1000000，`bad=0`。Windows 单线程：workers=1、bytes_per=211、live_ns=196、wake_ns=133、churn_ns=277；多线程：workers=3、bytes_per=272、live_ns=658、wake_ns=240、churn_ns=592。Linux 单线程：workers=1、bytes_per=179、live_ns=143、wake_ns=49、live_rate=6993006、churn_ns=153、churn_rate=6535947；多线程：workers=3、bytes_per=199、live_ns=698、wake_ns=269、live_rate=1432664、churn_ns=685、churn_rate=1459854。
+- Linux 序列化压力为 1000×128、编解码各千万次：array `-O2` 编译 386 秒、编码 2778 ns、解码 1186 ns；switch `-O2 -flto=4` 编译 106 秒、编码 2458 ns、解码 385 ns。编译参数不同，不作横向比较。
+
 全量四组都通过时，改写下面的「全量」，只留最近一次。写明日期、平台、线程模式、通过项数，以及机器的 CPU 型号和实测频率。只跑了部分用例不要写成全量通过。操作步骤仍在 [testing.md](testing.md)。
 
 ## 最近一次压测（2026-12-11，bb07983）

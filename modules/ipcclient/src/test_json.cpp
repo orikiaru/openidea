@@ -12,6 +12,7 @@
 #include <malloc.h>
 #endif
 #include "oi_rpcdata_jsonall.h"
+#include "oi_rpcdata_jsonbatch.h"
 #include <limits>
 #include "oi_config.h"
 #include "oi_rpcdata_allechoreq.h"
@@ -81,6 +82,57 @@ int TestJson::CheckJsonInteger()
 		{
 			++iBad;
 		}
+	}
+	return iBad;
+}
+
+int TestJson::CheckJsonOptions()
+{
+	int iBad = 0;
+	OI::RpcData::JsonBatch stBatch;
+	stBatch.vItems.resize(1);
+	Json::Value stOutput;
+	stBatch.ToJson(stOutput);
+	const auto& stEmpty = stOutput["items"][0];
+	if (stEmpty.size() != 3 || stEmpty["required"] != "" || stEmpty["enabled"] != false || stEmpty["count"] != 0)
+	{
+		++iBad;
+	}
+	const std::string sFull = R"({"items":[{"enabled":true,"count":3,"text":"x","ids":[0],"flags":{"a":false},"active":true,"score":1.5,"delta":-1}]})";
+	if (!stBatch.FromJson(sFull))
+	{
+		return iBad + 1;
+	}
+	stBatch.ToJson(stOutput);
+	const auto& stFull = stOutput["items"][0];
+	if (stFull.size() != 9 || stFull["text"] != "x" || stFull["ids"][0] != 0 || stFull["flags"]["a"] != false ||
+	    stFull["active"] != true || stFull["score"] != 1.5 || stFull["delta"] != -1)
+	{
+		++iBad;
+	}
+	const std::string sBefore = stBatch.ToJson();
+	const std::vector<std::string> vInvalid{
+	    R"({})",
+	    R"({"items":[{"count":0}]})",
+	    R"({"items":[{"enabled":false,"count":0},{"enabled":true}]})",
+	    R"({"items":[{"enabled":false,"count":null}]})",
+	    R"({"items":[{"enabled":0,"count":0}]})"};
+	for (const auto& sInput : vInvalid)
+	{
+		if (stBatch.FromJson(sInput) || stBatch.ToJson() != sBefore)
+		{
+			++iBad;
+		}
+	}
+	const std::string sExplicit = R"({"items":[{"enabled":false,"count":0,"text":"","ids":[],"flags":{},"active":false,"score":0,"delta":0}]})";
+	if (!stBatch.FromJson(sExplicit) || stBatch.vItems.size() != 1 || stBatch.vItems.front().bEnabled || stBatch.vItems.front().iCount != 0)
+	{
+		++iBad;
+	}
+	stBatch.ToJson(stOutput);
+	if (stOutput["items"][0].size() != 3)
+	{
+		++iBad;
 	}
 	return iBad;
 }
@@ -197,6 +249,7 @@ int TestJson::CheckJsonDecoding()
 	{
 		++iBad;
 	}
+	iBad += CheckJsonOptions();
 	LOG_TRACE("hold json validation bad=%d", iBad);
 	return iBad;
 }

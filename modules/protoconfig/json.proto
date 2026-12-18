@@ -7,6 +7,22 @@ rpcdata Inner json {
     1 [json s] string sText;
 }
 
+rpcdata JsonOptions json {
+    0 [json required] string sLegacy;
+    1 [json enabled, required] bool bEnabled;
+    2 [json count, required] int32_t iCount;
+    3 [json text, omitempty] string sText;
+    4 [json ids, omitempty] vector<int32_t> vIds;
+    5 [json flags, omitempty] map<string, bool> mFlags;
+    6 [json active, omitempty] bool bActive;
+    7 [json score, omitempty] double dScore;
+    8 [json delta, omitempty] int64_t iDelta;
+}
+
+rpcdata JsonBatch json {
+    0 [json items, required] vector<JsonOptions> vItems;
+}
+
 rpcdata JsonPlain json {
     0 [json] int32_t iNumber;
     1 [json] string sText;
