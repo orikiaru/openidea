@@ -29,6 +29,36 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckJoinedFilters(OI::Db::Client& stMysql
 	iCode = co_await stMatches.SelectLeft(&Owner::iId).ToList(vIds, stError);
 	Expect(iBad, iCode == OI_OK && vIds == std::vector<int64_t>{6101, 6103}, "compound right predicate preserves NULL branch and left column binding");
 	const auto stPage = stLeft.OrderBy(&Owner::iId).Take(2);
+	uint64_t iCount = 99;
+	bool bFound = false;
+	iCode = co_await stLeft.Count(iCount, stError);
+	Expect(iBad, iCode == OI_OK && iCount == 4, "left join counts both expanded and unmatched rows");
+	const auto stInner = stOwners.Join(stPeers.Where(stOn), &Owner::iId, &Peer::iId);
+	iCode = co_await stInner.SelectLeft(&Owner::iId).Count(iCount, stError);
+	Expect(iBad, iCode == OI_OK && iCount == 2, "inner projection counts duplicate owner after source filter");
+	iCode = co_await stMissing.Any(bFound, stError);
+	Expect(iBad, iCode == OI_OK && bFound, "unmatched owner exists");
+	const auto stUnmatched = stLeft.WhereRight(Cond(&Peer::iId).IsNull()).SelectRight(&Peer::sName);
+	iCode = co_await stUnmatched.Count(iCount, stError);
+	Expect(iBad, iCode == OI_OK && iCount == 1, "count rows even when projected value is NULL");
+	iCode = co_await stPage.WhereRight(Cond(&Peer::iId).IsNull()).Any(bFound, stError);
+	Expect(iBad, iCode == OI_OK && !bFound, "post-page filter cannot pull an unmatched row into EXISTS");
+	const auto stWindow = stMatches.Skip(1).Take(1).SelectLeft(&Owner::iId);
+	iCode = co_await stWindow.Count(iCount, stError);
+	Expect(iBad, iCode == OI_OK && iCount == 1, "count filtered and paged projection");
+	iCode = co_await stInner.Skip(2).Any(bFound, stError);
+	Expect(iBad, iCode == OI_OK && !bFound, "skip all joined rows");
+	const auto stCountSql = stMissing.ToCountSql();
+	const auto stAnySql = stMissing.ToAnySql();
+	Expect(iBad, stCountSql.sSql == "SELECT COUNT(*) FROM (" + sExpected + ") AS oi_count" && stCountSql.vParameters == vArgs,
+	    "count export preserves source SQL and bindings");
+	Expect(iBad, stAnySql.sSql == "SELECT EXISTS(" + sExpected + ") AS oi_found" && stAnySql.vParameters == vArgs,
+	    "exists export preserves source SQL and bindings");
+	const auto stInvalid = stInner.SelectLeft(&Owner::sCache);
+	iCount = 91;
+	iCode = co_await stInvalid.Count(iCount, stError);
+	Expect(iBad, iCode == OI_ERR_INVALID_ARGUMENT && stError.sStage == "build_statement" && iCount == 91, "invalid aggregate preserves output");
+	Expect(iBad, stInvalid.ToAnySql().sSql.empty(), "invalid joined selection cannot export EXISTS");
 	iCode = co_await stPage.WhereRight(Cond(&Peer::iId).IsNull()).SelectLeft(&Owner::iId).ToList(vIds, stError);
 	Expect(iBad, iCode == OI_OK && vIds.empty(), "filter after Take cannot reach an unmatched owner outside the page");
 	iCode = co_await stLeft.WhereRight(Cond(&Peer::iId).IsNotNull()).WhereLeft(Cond(&Owner::iId) == 6102).SelectLeft(&Owner::iId).ToList(vIds, stError);

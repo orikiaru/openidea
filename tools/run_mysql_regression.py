@@ -133,6 +133,12 @@ def main():
             # The default table name is fixed. Only exercise it in this disposable schema.
             env["OI_TEST_MYSQL_ISOLATED"] = "1"
             if args.case == "mysql":
+                # Read-only peer schema shared by the bound and replay runs in this private instance.
+                subprocess.run(client[:-1], input=(
+                    "CREATE DATABASE oi_query_peer;\n"
+                    "CREATE TABLE oi_query_peer.names (id BIGINT PRIMARY KEY, sName VARBINARY(64) NULL);\n"
+                    "INSERT INTO oi_query_peer.names VALUES (6101, 'peer'), (6102, NULL), (6103, '');\n"
+                ), text=True, env=env, check=True, timeout=30)
                 check_mysql_migrations(client[:-1], env, root)
                 script_file = root / "query-export.sql"
                 env["OI_TEST_MYSQL_EXPORT_FILE"] = str(script_file)

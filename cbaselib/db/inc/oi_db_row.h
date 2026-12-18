@@ -6,6 +6,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <system_error>
@@ -234,6 +235,129 @@ bool DecodeDbValue(const std::string& sBytes, M& stOutput)
 	}
 }
 
+template <typename T>
+bool DecodeDbCell(const std::optional<std::string>& stCell, T& stOutput)
+{
+	return stCell && DecodeDbValue(*stCell, stOutput);
+}
+
+template <typename T>
+bool DecodeDbCell(const std::optional<std::string>& stCell, std::optional<T>& stOutput)
+{
+	if (!stCell)
+	{
+		stOutput.reset();
+		return true;
+	}
+	T stValue{};
+	if (!DecodeDbValue(*stCell, stValue))
+	{
+		return false;
+	}
+	stOutput = std::move(stValue);
+	return true;
+}
+
+template <typename T>
+Parameter EncodeDbValue(const std::optional<T>& stValue)
+{
+	if (!stValue)
+	{
+		return nullptr;
+	}
+	return EncodeDbValue(*stValue);
+}
+
+// Read-only result aliases are independent of table metadata and the RPC wire format.
+template <typename C>
+class RowMapping
+{
+  public:
+	struct Column
+	{
+		std::string sName;
+		std::function<bool(const std::optional<std::string>&, C&)> fnDecode;
+
+		template <typename M>
+		Column(std::string sAlias, M C::*pMember)
+		    : sName(std::move(sAlias))
+		{
+			if (sName.empty() || !pMember)
+			{
+				throw std::invalid_argument("invalid result column");
+			}
+			fnDecode = [pMember](const std::optional<std::string>& stCell, C& stRow)
+			{
+				return DecodeDbCell(stCell, stRow.*pMember);
+			};
+		}
+	};
+
+	explicit RowMapping(std::initializer_list<Column> vColumns)
+	    : m_vColumns(vColumns)
+	{
+		if (m_vColumns.empty())
+		{
+			throw std::invalid_argument("empty result mapping");
+		}
+		for (size_t iIndex = 0; iIndex < m_vColumns.size(); ++iIndex)
+		{
+			for (size_t iPrior = 0; iPrior < iIndex; ++iPrior)
+			{
+				if (m_vColumns[iIndex].sName == m_vColumns[iPrior].sName)
+				{
+					throw std::invalid_argument("duplicate result column");
+				}
+			}
+		}
+	}
+
+	C operator()(const Row& stRow) const
+	{
+		C stOutput{};
+		for (const auto& stColumn : m_vColumns)
+		{
+			const auto it = stRow.mCells.find(stColumn.sName);
+			if (it == stRow.mCells.end())
+			{
+				throw RowDecodeError(stRow.pSource.get(), stColumn.sName, "missing");
+			}
+			if (!stColumn.fnDecode(it->second, stOutput))
+			{
+				throw RowDecodeError(stRow.pSource.get(), stColumn.sName, it->second ? "invalid" : "null");
+			}
+		}
+		return stOutput;
+	}
+
+  private:
+	friend class Client;
+	std::vector<Column> m_vColumns;
+
+	static OI::Coro::TaskResult<int32_t> Read(Client stClient, BoundSql stSql, RowMapping stMapping, std::vector<C>& vRows, Error& stError)
+	{
+		if (stSql.sSql.empty() || stSql.stExpectedAffected)
+		{
+			stError = {};
+			stError.sStage = "build_statement";
+			co_return OI_ERR_INVALID_ARGUMENT;
+		}
+		Result stResult;
+		const auto iCode = co_await stClient.Call(std::move(stSql.sSql), std::move(stSql.vParameters), stResult, stError);
+		if (iCode != OI_OK)
+		{
+			co_return iCode;
+		}
+		co_return stResult.DecodeRows(vRows, stError, std::move(stMapping));
+	}
+};
+
+template <typename C>
+OI::Coro::TaskResult<int32_t> Client::QueryRows(BoundSql stSql, RowMapping<C> stMapping, std::vector<C>& vRows, Error& stError) const
+{
+	return RowMapping<C>::Read(*this, std::move(stSql), std::move(stMapping), vRows, stError);
+}
+
 // 建表时的默认列类型，和 EncodeDbValue 的绑定对应。string、Bytes 按字节存，
 // vector、map、rpcdata 的 PB blob 也是 LONGBLOB；要别的类型由协议写 [dbtype]。
 template <typename M>
@@ -409,7 +533,7 @@ OI::Coro::TaskResult<int32_t> Client::ReadScalar(Client stClient, std::string sS
 	}
 	const auto& stCell = stResult.vRows.front().mCells.begin()->second;
 	T stDecoded{};
-	if (!stCell || !DecodeDbValue(*stCell, stDecoded))
+	if (!DecodeDbCell(stCell, stDecoded))
 	{
 		stError.sStage = "scalar_value";
 		co_return OI_ERR_DECODE;

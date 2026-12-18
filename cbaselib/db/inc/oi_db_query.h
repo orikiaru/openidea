@@ -249,13 +249,33 @@ class Cond
 	[[nodiscard]] Predicate<C> StartsWith(const std::string& sPrefix) const
 	    requires std::same_as<M, std::string>
 	{
+		return MatchLiteral(sPrefix, false, true);
+	}
+	[[nodiscard]] Predicate<C> Contains(const std::string& sText) const
+	    requires std::same_as<M, std::string>
+	{
+		return MatchLiteral(sText, true, true);
+	}
+	[[nodiscard]] Predicate<C> EndsWith(const std::string& sSuffix) const
+	    requires std::same_as<M, std::string>
+	{
+		return MatchLiteral(sSuffix, true, false);
+	}
+
+  private:
+	Predicate<C> MatchLiteral(const std::string& sText, bool bLeadingWildcard, bool bTrailingWildcard) const
+	{
 		const char* pName = ColumnOf(m_pMember);
 		if (!pName)
 		{
 			return {};
 		}
 		std::string sPattern;
-		for (const char iChar : sPrefix)
+		if (bLeadingWildcard)
+		{
+			sPattern += '%';
+		}
+		for (const char iChar : sText)
 		{
 			if (iChar == '%' || iChar == '_' || iChar == '!')
 			{
@@ -263,7 +283,10 @@ class Cond
 			}
 			sPattern += iChar;
 		}
-		sPattern += '%';
+		if (bTrailingWildcard)
+		{
+			sPattern += '%';
+		}
 		return {pName, " LIKE ? ESCAPE '!'", std::move(sPattern)};
 	}
 };
@@ -523,6 +546,10 @@ class TableQuery
 	    : m_stClient(std::move(stClient)), m_stPlan(std::move(sTable))
 	{
 	}
+	TableQuery(Client stClient, const std::string& sDatabase, const std::string& sTable)
+	    : m_stClient(std::move(stClient)), m_stPlan(sDatabase, sTable)
+	{
+	}
 
 	[[nodiscard]] TableQuery Where(Predicate<C> stPredicate) const
 	{
@@ -577,39 +604,19 @@ class TableQuery
 	}
 	[[nodiscard]] BoundSql ToCountSql() const
 	{
-		auto stSql = m_stPlan.ReadSql("1", false);
-		if (!stSql.sSql.empty())
-		{
-			stSql.sSql = "SELECT COUNT(*) FROM (" + stSql.sSql + ") AS oi_count";
-		}
-		return stSql;
+		return QueryPlan::CountSql(m_stPlan.ReadSql("1", false));
 	}
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Count(uint64_t& iCount, Error& stError) const
 	{
-		auto stSql = ToCountSql();
-		if (stSql.sSql.empty())
-		{
-			return QueryPlan::Invalid(stError);
-		}
-		return m_stClient.Scalar(std::move(stSql.sSql), std::move(stSql.vParameters), iCount, stError);
+		return QueryPlan::ReadAggregate(m_stClient, ToCountSql(), iCount, stError);
 	}
 	[[nodiscard]] BoundSql ToAnySql() const
 	{
-		auto stSql = m_stPlan.ReadSql("1", false);
-		if (!stSql.sSql.empty())
-		{
-			stSql.sSql = "SELECT EXISTS(" + stSql.sSql + ") AS oi_found";
-		}
-		return stSql;
+		return QueryPlan::AnySql(m_stPlan.ReadSql("1", false));
 	}
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Any(bool& bFound, Error& stError) const
 	{
-		auto stSql = ToAnySql();
-		if (stSql.sSql.empty())
-		{
-			return QueryPlan::Invalid(stError);
-		}
-		return m_stClient.Scalar(std::move(stSql.sSql), std::move(stSql.vParameters), bFound, stError);
+		return QueryPlan::ReadAggregate(m_stClient, ToAnySql(), bFound, stError);
 	}
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> FirstOrDefault(std::optional<C>& stOutput, Error& stError) const
 	{
@@ -700,6 +707,12 @@ TableQuery<C> Client::Set(std::string sTable) const
 	return TableQuery<C>(*this, std::move(sTable));
 }
 
+template <typename C>
+TableQuery<C> Client::Set(std::string sDatabase, std::string sTable) const
+{
+	return TableQuery<C>(*this, sDatabase, sTable);
+}
+
 template <typename C, typename... M>
 class TableProjection
 {
@@ -725,7 +738,8 @@ class TableProjection
 		return Value{std::move(stRow.*std::get<I>(m_stMembers))...};
 	}
 
-	static OI::Coro::TaskResult<int32_t> Read(TableProjection stProjection, std::vector<Value>& vOutput, Error& stError)
+	template <typename Output>
+	static OI::Coro::TaskResult<int32_t> Read(TableProjection stProjection, std::vector<Output>& vOutput, Error& stError)
 	{
 		if (stProjection.m_stSql.sSql.empty())
 		{
@@ -739,10 +753,19 @@ class TableProjection
 		{
 			co_return iCode;
 		}
-		std::vector<Value> vDecoded;
+		std::vector<Output> vDecoded;
 		vDecoded.reserve(stResult.vRows.size());
 		for (const auto& stRaw : stResult.vRows)
 		{
+			if constexpr (!std::same_as<Output, Value>)
+			{
+				const auto it = stRaw.mCells.find(stProjection.m_vFields.front()->pColumn);
+				if (it != stRaw.mCells.end() && !it->second)
+				{
+					vDecoded.emplace_back(std::nullopt);
+					continue;
+				}
+			}
 			C stRow{};
 			for (const auto* pField : stProjection.m_vFields)
 			{
@@ -765,6 +788,11 @@ class TableProjection
 		return m_stSql;
 	}
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> ToList(std::vector<Value>& vOutput, Error& stError) const
+	{
+		return Read(*this, vOutput, stError);
+	}
+	[[nodiscard]] OI::Coro::TaskResult<int32_t> ToList(std::vector<std::optional<First>>& vOutput, Error& stError) const
+	    requires(sizeof...(M) == 1)
 	{
 		return Read(*this, vOutput, stError);
 	}

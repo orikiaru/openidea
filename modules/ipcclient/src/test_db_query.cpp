@@ -1,6 +1,73 @@
 #include "test_db.h"
 #include "oi_db_table.h"
 #include "oi_log.h"
+#include <cstdlib>
+#include <cstring>
+
+OI::Coro::TaskResult<int32_t> TestDb::CheckQueryMapping(OI::Db::Client& stMysql)
+{
+	using OI::RpcData::DbChild;
+	using OI::RpcData::DbSample;
+	struct NameRow
+	{
+		int64_t iId = 0;
+		std::optional<std::string> sName;
+	};
+	int32_t iBad = 0;
+	OI::Db::Error stError;
+	const OI::Db::RowMapping<NameRow> stMapping{{"id", &NameRow::iId}, {"sName", &NameRow::sName}};
+	const auto stPeer = stMysql.Set<DbSample>("oi_query_peer", "names").OrderBy(&DbSample::iId);
+	const auto stColumns = stPeer.Select(&DbSample::iId, &DbSample::sName);
+	std::vector<NameRow> vNames;
+	auto iCode = co_await stMysql.QueryRows(stColumns.ToSql(), stMapping, vNames, stError);
+	Expect(iBad, iCode == OI_OK && vNames.size() == 3 && vNames[0].iId == 6101 && vNames[0].sName == "peer" && vNames[1].iId == 6102 && !vNames[1].sName && vNames[2].iId == 6103 && vNames[2].sName == "",
+	    "plain DTO distinguishes NULL, empty and populated values");
+	const auto stSingle = stPeer.Select(&DbSample::sName);
+	std::vector<std::optional<std::string>> vOptional;
+	iCode = co_await stSingle.ToList(vOptional, stError);
+	const std::vector<std::optional<std::string>> vExpected{"peer", std::nullopt, ""};
+	Expect(iBad, iCode == OI_OK && vOptional == vExpected, "nullable single column preserves NULL");
+	std::vector<std::string> vStrict{"keep"};
+	iCode = co_await stSingle.ToList(vStrict, stError);
+	Expect(iBad, iCode == OI_ERR_DECODE && vStrict == std::vector<std::string>{"keep"}, "strict projection rejects NULL atomically");
+
+	const OI::Db::RowMapping<DbChild> stChild{{"id", &DbChild::iNumber}, {"sName", &DbChild::sText}};
+	std::vector<DbChild> vChildren;
+	const auto stFiltered = stPeer.Where(OI::Db::Cond(&DbSample::iId) == 6101).Select(&DbSample::sName, &DbSample::iId);
+	iCode = co_await stMysql.QueryRows(stFiltered.ToSql(), stChild, vChildren, stError);
+	Expect(iBad, iCode == OI_OK && vChildren.size() == 1 && vChildren.front().iNumber == 6101 && vChildren.front().sText == "peer",
+	    "non-db rpcdata maps bound result by alias independent of column order");
+	iCode = co_await stMysql.QueryRows(stColumns.ToSql(), stChild, vChildren, stError);
+	Expect(iBad, iCode == OI_ERR_DECODE && stError.sStage == "decode_row" && vChildren.size() == 1 && vChildren.front().iNumber == 6101,
+	    "later NULL cannot publish partial DTOs");
+	iCode = co_await stMysql.QueryRows(stPeer.Select(&DbSample::iId).ToSql(), stMapping, vNames, stError);
+	Expect(iBad, iCode == OI_ERR_DECODE && stError.sMessage.find("missing") != std::string::npos && vNames.size() == 3,
+	    "missing optional column is not a NULL cell");
+	OI::Db::BoundSql stMalformed{"SELECT 'oops' AS id, NULL AS sName", {}};
+	iCode = co_await stMysql.QueryRows(std::move(stMalformed), stMapping, vNames, stError);
+	Expect(iBad, iCode == OI_ERR_DECODE && vNames.size() == 3, "malformed field preserves DTO output");
+	bool bDuplicate = false;
+	try
+	{
+		const OI::Db::RowMapping<NameRow> stBad{{"id", &NameRow::iId}, {"id", &NameRow::sName}};
+	}
+	catch (const std::invalid_argument&)
+	{
+		bDuplicate = true;
+	}
+	Expect(iBad, bDuplicate, "duplicate aliases rejected before reading rows");
+	std::optional<int32_t> stValue = 42;
+	for (const auto& stInput : std::array<std::optional<int32_t>, 3>{std::nullopt, 0, -7})
+	{
+		std::vector<OI::Db::Parameter> vParameters{OI::Db::EncodeDbValue(stInput)};
+		iCode = co_await stMysql.Scalar("SELECT ? AS value_test", std::move(vParameters), stValue, stError);
+		Expect(iBad, iCode == OI_OK && stValue == stInput, "optional scalar binding round trips NULL and numbers");
+	}
+	iCode = co_await stMysql.Scalar("SELECT 'bad' AS value_test", {}, stValue, stError);
+	Expect(iBad, iCode == OI_ERR_DECODE && stValue == -7, "invalid scalar is not treated as NULL");
+	LOG_TRACE("mysql mapped query bad=%d", iBad);
+	co_return iBad;
+}
 
 OI::Coro::TaskResult<int32_t> TestDb::CheckQueryOperators(OI::Db::Client& stMysql, OI::Db::Client& stSmall, const std::string& sTable, const std::vector<OI::RpcData::DbSample>& vSeed)
 {
@@ -55,6 +122,45 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckQueryOperators(OI::Db::Client& stMysq
 	const auto stPrefix = stSmallSet.Where(Cond(&DbSample::sName).StartsWith("Q%_!"));
 	iCode = co_await stPrefix.OrderBy(&DbSample::iCount).ThenByDescending(&DbSample::iId).Select(&DbSample::iId).ToList(vRead, stError);
 	Expect(iBad, iCode == OI_OK && vRead == std::vector<int64_t>{6101, 6104}, "literal prefix escapes percent underscore and escape byte");
+	const auto stContains = stAll.Where(Cond(&DbSample::sName).Contains("%_!a"));
+	iCode = co_await stContains.Select(&DbSample::iId).ToList(vRead, stError);
+	Expect(iBad, iCode == OI_OK && vRead == std::vector<int64_t>{6101}, "literal contains escapes wildcards inside the value");
+	const auto stSuffix = stAll.Where(Cond(&DbSample::sName).EndsWith("%_!beta"));
+	iCode = co_await stSuffix.Select(&DbSample::iId).ToList(vRead, stError);
+	Expect(iBad, iCode == OI_OK && vRead == std::vector<int64_t>{6104}, "literal suffix anchors the end");
+	iCode = co_await stAll.Where(Cond(&DbSample::sName).EndsWith("alpha!")).Any(bFound, stError);
+	Expect(iBad, iCode == OI_OK && !bFound, "literal escape byte at end");
+	iCode = co_await stAll.Where(Cond(&DbSample::sName).Contains("")).Count(iCount, stError);
+	Expect(iBad, iCode == OI_OK && iCount == 4, "empty substring matches every non-null name");
+	Expect(iBad, stAll.Where(Cond(&DbSample::sCache).Contains("x")).ToSql().sSql.empty(), "unmapped contains rejected");
+	const auto stPeer = stMysql.Set<DbSample>("oi_query_peer", "names");
+	Expect(iBad, stPeer.ToSql().sSql.find("FROM `oi_query_peer`.`names`") != std::string::npos, "separately quoted database and table");
+	for (const std::string sInvalid : {"", "a.b", "bad`name", "x y"})
+	{
+		const auto stBadSchema = stMysql.Set<DbSample>(sInvalid, "names");
+		const auto stBadTable = stMysql.Set<DbSample>("oi_query_peer", sInvalid);
+		Expect(iBad, stBadSchema.ToSql().sSql.empty() && stBadTable.ToCountSql().sSql.empty(), "invalid qualified source rejected");
+	}
+	Expect(iBad, stMysql.Set<DbSample>("oi_query_peer.names").ToSql().sSql.empty(), "single identifier still rejects dots");
+	const char* pIsolated = std::getenv("OI_TEST_MYSQL_ISOLATED");
+	if (pIsolated && std::strcmp(pIsolated, "1") == 0)
+	{
+		iBad += co_await CheckQueryMapping(stMysql);
+		const auto stAcross = stAll.Join(stPeer.Where(Cond(&DbSample::sName).Contains("ee")), &DbSample::iId, &DbSample::iId);
+		iCode = co_await stAcross.SelectLeft(&DbSample::iId).ToList(vRead, stError);
+		Expect(iBad, iCode == OI_OK && vRead == std::vector<int64_t>{6101}, "join reads the separate schema on the same connection");
+		OI::Db::Transaction stTx;
+		iCode = co_await stMysql.BeginTransaction(stTx, stError);
+		Expect(iBad, iCode == OI_OK, "begin qualified query");
+		if (iCode == OI_OK)
+		{
+			const auto stQualified = stTx.Set<DbSample>("oi_query_peer", "names");
+			iCode = co_await stQualified.Where(Cond(&DbSample::sName).IsNull()).Count(iCount, stError);
+			Expect(iBad, iCode == OI_OK && iCount == 1, "qualified query in transaction");
+			iCode = co_await stTx.Rollback(stError);
+			Expect(iBad, iCode == OI_OK, "finish qualified query");
+		}
+	}
 	const auto stEmpty = stAll.Where(Cond(&DbSample::iId).In({}));
 	iCode = co_await stEmpty.Any(bFound, stError);
 	Expect(iBad, iCode == OI_OK && !bFound, "empty IN matches no rows");

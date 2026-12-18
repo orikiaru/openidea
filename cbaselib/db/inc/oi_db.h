@@ -313,6 +313,8 @@ struct Result
 
 template <typename C>
 class TableQuery;
+template <typename C>
+class RowMapping;
 
 class Transaction;
 
@@ -363,7 +365,11 @@ class Client
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> ExecuteTransaction(TransactionCallback fnWork) const;
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Call(std::string sSql, std::vector<Parameter> vParameters, Result& stResult, Error& stError) const;
 	template <typename C>
+	[[nodiscard]] OI::Coro::TaskResult<int32_t> QueryRows(BoundSql stSql, RowMapping<C> stMapping, std::vector<C>& vRows, Error& stError) const;
+	template <typename C>
 	[[nodiscard]] TableQuery<C> Set(std::string sTable = C::DbTableName()) const;
+	template <typename C>
+	[[nodiscard]] TableQuery<C> Set(std::string sDatabase, std::string sTable) const;
 	template <typename C>
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> CreateTable(const std::string& sTable, Error& stError) const;
 	template <typename C>
@@ -517,6 +523,11 @@ class Transaction
 	[[nodiscard]] TableQuery<C> Set(std::string sTable = C::DbTableName()) const
 	{
 		return Context().Set<C>(std::move(sTable));
+	}
+	template <typename C>
+	[[nodiscard]] TableQuery<C> Set(std::string sDatabase, std::string sTable) const
+	{
+		return Context().Set<C>(std::move(sDatabase), std::move(sTable));
 	}
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Commit(Error& stError);
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Rollback(Error& stError);

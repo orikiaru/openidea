@@ -59,11 +59,12 @@ class QueryPlan
 		}
 	};
 
-	std::string m_sTable;
+	std::string m_sQuotedTable;
 	std::vector<Step> m_vPages;
 	Step m_stStep;
 	bool m_bValid;
 	explicit QueryPlan(std::string sTable);
+	QueryPlan(const std::string& sDatabase, const std::string& sTable);
 	Step& AfterPage();
 	void Filter(std::string sCondition, std::vector<Parameter> vParameters);
 	void Sort(const char* pColumn, bool bDescending, bool bAppend);
@@ -72,6 +73,17 @@ class QueryPlan
 	BoundSql ReadSql(const std::string& sColumns, bool bOrdered = true) const;
 	BoundSql ReadFrom(const std::string& sColumns, BoundSql stSource, bool bOrdered) const;
 	BoundSql WriteSql(const Picked* pAssignments) const;
+	static BoundSql CountSql(BoundSql stSql);
+	static BoundSql AnySql(BoundSql stSql);
+	template <typename T>
+	static OI::Coro::TaskResult<int32_t> ReadAggregate(const Client& stClient, BoundSql stSql, T& stValue, Error& stError)
+	{
+		if (stSql.sSql.empty())
+		{
+			return Invalid(stError);
+		}
+		return stClient.Scalar(std::move(stSql.sSql), std::move(stSql.vParameters), stValue, stError);
+	}
 	static OI::Coro::TaskResult<int32_t> Invalid(Error& stError);
 	static OI::Coro::TaskResult<int32_t> Write(Client stClient, BoundSql stSql, uint64_t& iAffected, Error& stError);
 };
@@ -471,6 +483,22 @@ class JoinedQuery
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> ToList(std::vector<Output>& vOutput, Error& stError) const
 	{
 		return Read(*this, vOutput, stError);
+	}
+	[[nodiscard]] BoundSql ToCountSql() const
+	{
+		return QueryPlan::CountSql(ToSql());
+	}
+	[[nodiscard]] BoundSql ToAnySql() const
+	{
+		return QueryPlan::AnySql(ToSql());
+	}
+	[[nodiscard]] OI::Coro::TaskResult<int32_t> Count(uint64_t& iCount, Error& stError) const
+	{
+		return QueryPlan::ReadAggregate(m_stClient, ToCountSql(), iCount, stError);
+	}
+	[[nodiscard]] OI::Coro::TaskResult<int32_t> Any(bool& bFound, Error& stError) const
+	{
+		return QueryPlan::ReadAggregate(m_stClient, ToAnySql(), bFound, stError);
 	}
 };
 

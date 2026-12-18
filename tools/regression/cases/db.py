@@ -100,7 +100,7 @@ MYSQL_SECTIONS = (
 def check_mysql_sections(text, isolated):
     expected = {f"mysql {name} bad": "0" for name in MYSQL_SECTIONS}
     if isolated:
-        expected.update({"mysql default_table bad": "0", "mysql query lock timeout": "1205",
+        expected.update({"mysql default_table bad": "0", "mysql mapped query bad": "0", "mysql query lock timeout": "1205",
                          "mysql query observed waiters": "2", "mysql query deadlock": "1213"})
     observed = {name: [] for name in expected}
     for line in text.splitlines():

@@ -160,9 +160,11 @@ if (iStatus != OI_OK)
 }
 ```
 
-`Set<Row>()` 默认使用协议行的表名，也可用 `Set<Row>("physical_table")` 指定物理表。
+`Set<Row>()` 默认使用协议行的表名，也可用 `Set<Row>("physical_table")` 指定物理表。同一数据库实例中的其他库可分别指定库名和表名，例如 `stMysql.Set<Row>("reporting", "records")`；两者分别校验和引用，均须为非空、最长 64 个字符的字母、数字或下划线标识符。单参数表名不能包含点号。关联双方仍须来自同一客户端或其副本，数据库账号须有对应权限；此入口不连接另一实例。
 
 `Cond` 用数据库字段的成员指针和比较值构造条件。数值支持最多 64 位整数、`float` 和 `double`；按右侧值编码，保留其数值范围，不先窄化为字段类型。PB 和 JSON 等非数值字段使用该字段已有的编码规则。条件持有自己的参数值，业务值通过绑定传给数据库。
+
+字符串字段还支持 `Contains(sText)` 和 `EndsWith(sSuffix)`，分别按字面子串和后缀匹配；与 `StartsWith` 一样，输入中的 SQL 通配符和转义字符按字面处理，空字符串匹配所有非 NULL 字符串。 例如 `stMysql.Set<Row>().Where(Cond(&Row::sName).Contains("abc"))` 和 `stMysql.Set<Row>().Where(Cond(&Row::sName).EndsWith("xyz"))`。
 
 条件支持 `==`、`!=`、`<`、`<=`、`>`、`>=`，以及 `&&`、`||` 组合；组合比较时按示例加括号。多次 `Where` 的条件按 AND 连接。每次 `Where` 返回独立的新查询，因此可以保存基础查询并按需赋值追加筛选：
 
@@ -212,13 +214,13 @@ if (iStatus != OI_OK)
 }
 ```
 
-示例中的 `Row::iId` 和 `Row::sName` 分别为 `int64_t` 和 `std::string`。单列 `Select(&Row::iId).ToList(vIds, stError)` 使用对应字段类型的数组；单个 `bool` 列输出 `std::vector<int32_t>`，值为 0 或 1。多列输出 `std::vector<std::tuple<字段类型...>>`，顺序与所选成员一致。总数和页面是两次独立查询，数据并发变化时可能不对应同一快照。
+示例中的 `Row::iId` 和 `Row::sName` 分别为 `int64_t` 和 `std::string`。单列 `Select(&Row::iId).ToList(vIds, stError)` 使用对应字段类型的数组；单个 `bool` 列输出 `std::vector<int32_t>`，值为 0 或 1。多列输出 `std::vector<std::tuple<字段类型...>>`，顺序与所选成员一致。单列投影也可输出 `std::vector<std::optional<字段类型>>`，SQL NULL 对应空值；普通非空输出遇 NULL 返回解码错误。总数和页面是两次独立查询，数据并发变化时可能不对应同一快照。
 
 `Count(iTotal, stError)` 读取数量，`Any(bExists, stError)` 检查是否存在匹配行。`FirstOrDefault(stRow, stError)` 和 `SingleOrDefault(stRow, stError)` 输出 `std::optional<Row>`；无匹配行时成功并重置输出。`SingleOrDefault` 遇到多行返回 `OI_ERR_EXIST`，错误阶段为 `multiple_rows`，输出保持原值。执行入口均需 `co_await` 并先检查状态码，输出和 `Error` 须存活到任务真正结束。
 
 ### 导出 SQL 与参数
 
-单表、投影及关联查询的 `ToSql()` 返回独立持有 SQL 和参数的 `BoundSql`；读取 `sSql` 和 `vParameters` 可用于核对；通过 `stBatch.Add(stSql)` 或 `stBatch.Add(std::move(stSql))` 整体加入 `Batch` 可保留影响行数预期。单表计数和存在性分别使用 `ToCountSql()`、`ToAnySql()`；分组使用 `ToCountSql()`、`ToSumSql(成员)`；条件写入使用 `ToUpdateSql(更新值或 UpdateSet)` 和 `ToDeleteSql()`。首条与唯一记录检查的 SQL 分别用 `Take(1).ToSql()`、`Take(2).ToSql()` 导出；后者只生成读取两行的 SQL，多行判定仍由调用方执行。无效查询计划导出的 `sSql` 为空，不应执行。
+单表、投影及关联查询的 `ToSql()` 返回独立持有 SQL 和参数的 `BoundSql`；读取 `sSql` 和 `vParameters` 可用于核对；通过 `stBatch.Add(stSql)` 或 `stBatch.Add(std::move(stSql))` 整体加入 `Batch` 可保留影响行数预期。单表及关联查询（包括关联投影）的计数和存在性分别使用 `ToCountSql()`、`ToAnySql()`；分组使用 `ToCountSql()`、`ToSumSql(成员)`；条件写入使用 `ToUpdateSql(更新值或 UpdateSet)` 和 `ToDeleteSql()`。首条与唯一记录检查的 SQL 分别用 `Take(1).ToSql()`、`Take(2).ToSql()` 导出；后者只生成读取两行的 SQL，多行判定仍由调用方执行。无效查询计划导出的 `sSql` 为空，不应执行。
 
 ```cpp
 const auto stSql = stMysql.Set<Row>().Where(OI::Db::Cond(&Row::iId) == iId).ToSql();
@@ -300,6 +302,28 @@ if (iStatus != OI_OK)
 {
     co_return iStatus;
 }
+```
+
+关联查询及其投影均可调用 `Count(iCount, stError)` 和 `Any(bFound, stError)`，也可分别用 `ToCountSql()` 和 `ToAnySql()` 导出 SQL。计数和存在性作用于连接、过滤及分页后的展开结果行：一对多关系按多行计数，左连接未匹配的左行仍计一行。示例中的两次执行是独立查询，并发修改可能导致结果不同：
+
+```cpp
+auto stJoined = stAccounts.LeftJoin(stOrders, &Account::iId, &Order::iAccountId)
+    .SelectLeft(&Account::iId);
+uint64_t iCount = 0;
+OI::Db::Error stError;
+int32_t iStatus = co_await stJoined.Count(iCount, stError);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+bool bFound = false;
+iStatus = co_await stJoined.Any(bFound, stError);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+auto stCountSql = stJoined.ToCountSql();
+auto stAnySql = stJoined.ToAnySql();
 ```
 
 不调用 `Select` 时，内连接输出 `std::pair<左行, 右行>`，左连接输出 `std::pair<左行, std::optional<右行>>`，右侧没有匹配时为空。投影可像上例每侧各选一列，也可用 `Select(std::make_tuple(左侧成员...), std::make_tuple(右侧成员...))` 分别选择多列；每侧单列是字段值，多列是对应字段类型的 `std::tuple`。左连接的右侧投影仍是 `std::optional`。
@@ -409,7 +433,48 @@ if (iRet != OI_OK)
 
 可用 `stResult.DecodeRows(vOutput, stError, fnDecode)` 逐行返回业务对象；全部成功才替换输出。它只捕获 `RowDecodeError` 并返回解码错误，业务回调的其他异常继续传播，失败时保留旧输出。
 
-单行单列可用 `co_await stClient.Scalar(sSql, vParameters, stValue, stError)`；结果必须恰好一行一列，非 NULL 且可解码，否则返回 `OI_ERR_DECODE`，输出不变。
+`RowMapping<C>` 按 SQL 结果列别名映射到普通 DTO 或未标 `db` 的 rpcdata，供 `QueryRows` 读取；映射与协议字段和数据库表元数据独立。包含 `oi_db_row.h`，例如：
+
+```cpp
+struct ReportRow
+{
+    int64_t iId{};
+    std::optional<std::string> stName;
+};
+OI::Db::RowMapping<ReportRow> stMapping{{"id", &ReportRow::iId}, {"name", &ReportRow::stName}};
+OI::Db::BoundSql stSql;
+stSql.sSql = "SELECT id, name FROM example WHERE id = ?";
+stSql.vParameters = {int64_t{1}};
+std::vector<ReportRow> vRows;
+OI::Db::Error stError;
+const int32_t iStatus = co_await stClient.QueryRows(std::move(stSql), stMapping, vRows, stError);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+```
+
+映射至少包含一列，别名不能为空或重复，成员指针不能为空；否则构造时抛 `std::invalid_argument`。结果缺少映射列、非可空字段遇 NULL 或值无法解码时返回 `OI_ERR_DECODE`，输出保持原值；额外结果列不参与映射。`QueryRows` 拒绝空 SQL 和带影响行数预期的语句。
+
+单行单列可用 `co_await stClient.Scalar(sSql, vParameters, stValue, stError)`；结果必须恰好一行一列且可解码，否则返回 `OI_ERR_DECODE`，输出不变。输出为 `std::optional<T>` 时，SQL NULL 读为空值；普通 `T` 遇 NULL 返回解码错误。DTO 的 `std::optional<T>` 字段也按相同规则读取；`OI::Db::EncodeDbValue(stOptional)` 将空值编码为 SQL NULL，将有值部分按 `T` 编码。原有非空 `db` 协议字段及其读写语义不变。
+
+```cpp
+std::vector<std::optional<std::string>> vNames;
+OI::Db::Error stError;
+int32_t iStatus = co_await stMysql.Set<Row>().Select(&Row::sName).ToList(vNames, stError);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+std::optional<std::string> stName;
+iStatus = co_await stMysql.Scalar("SELECT name FROM example WHERE id = ?", {int64_t{1}}, stName, stError);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+OI::Db::Parameter stParameter = OI::Db::EncodeDbValue(stName);
+```
+
 
 `Call`、`Scalar` 和事务的输出及 `Error&` 都是借用，必须一直存活到后台工作真正结束。丢弃任务不取消工作，不能在等待超时或提前退出时释放这些对象；并发访问由调用方同步。成功时提交结果输出，失败时不要读取结果作为本次成功数据。公开 `Call` 和 `Transaction` 在提交前清空 `Error`；若阻塞池在进入驱动前拒绝，本次没有驱动错误详情。
 

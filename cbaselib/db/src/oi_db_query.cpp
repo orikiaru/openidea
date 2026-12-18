@@ -94,8 +94,21 @@ std::string BoundSql::ToMySqlScript() const
 }
 
 QueryPlan::QueryPlan(std::string sTable)
-    : m_sTable(std::move(sTable)), m_bValid(ValidTableName(m_sTable))
+    : m_bValid(ValidTableName(sTable))
 {
+	if (m_bValid)
+	{
+		m_sQuotedTable = QuoteName(sTable);
+	}
+}
+
+QueryPlan::QueryPlan(const std::string& sDatabase, const std::string& sTable)
+    : m_bValid(ValidTableName(sDatabase) && ValidTableName(sTable))
+{
+	if (m_bValid)
+	{
+		m_sQuotedTable = QuoteName(sDatabase) + "." + QuoteName(sTable);
+	}
 }
 
 QueryPlan::Step& QueryPlan::AfterPage()
@@ -187,7 +200,7 @@ BoundSql QueryPlan::ReadSql(const std::string& sColumns, bool bOrdered) const
 	{
 		return {};
 	}
-	return ReadFrom(sColumns, {QuoteName(m_sTable), {}}, bOrdered);
+	return ReadFrom(sColumns, {m_sQuotedTable, {}}, bOrdered);
 }
 
 BoundSql QueryPlan::ReadFrom(const std::string& sColumns, BoundSql stSource, bool bOrdered) const
@@ -242,16 +255,34 @@ BoundSql QueryPlan::WriteSql(const Picked* pAssignments) const
 	BoundSql stSql;
 	if (pAssignments)
 	{
-		stSql.sSql = "UPDATE " + QuoteName(m_sTable) + " SET " + pAssignments->sAssignments;
+		stSql.sSql = "UPDATE " + m_sQuotedTable + " SET " + pAssignments->sAssignments;
 		stSql.vParameters = pAssignments->vParameters;
 	}
 	else
 	{
-		stSql.sSql = "DELETE FROM " + QuoteName(m_sTable);
+		stSql.sSql = "DELETE FROM " + m_sQuotedTable;
 	}
 	stSql.sSql += " WHERE " + stStep.stFilter.sSql;
 	const auto& vValues = stStep.stFilter.vParameters;
 	stSql.vParameters.insert(stSql.vParameters.end(), vValues.begin(), vValues.end());
+	return stSql;
+}
+
+BoundSql QueryPlan::CountSql(BoundSql stSql)
+{
+	if (!stSql.sSql.empty())
+	{
+		stSql.sSql = "SELECT COUNT(*) FROM (" + stSql.sSql + ") AS oi_count";
+	}
+	return stSql;
+}
+
+BoundSql QueryPlan::AnySql(BoundSql stSql)
+{
+	if (!stSql.sSql.empty())
+	{
+		stSql.sSql = "SELECT EXISTS(" + stSql.sSql + ") AS oi_found";
+	}
 	return stSql;
 }
 
