@@ -4,6 +4,7 @@
 #include "oi_log.h"
 #include "oi_blocking_pool.h"
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -357,6 +358,9 @@ class Client
 	// Without Close, destruction may fall back to synchronous connection cleanup.
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Close() const;
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> BeginTransaction(OI::Db::Transaction& stTransaction, Error& stError) const;
+	// Await each operation on the supplied context. Only OI_OK commits.
+	using TransactionCallback = std::function<OI::Coro::TaskResult<int32_t>(Client)>;
+	[[nodiscard]] OI::Coro::TaskResult<int32_t> ExecuteTransaction(TransactionCallback fnWork) const;
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Call(std::string sSql, std::vector<Parameter> vParameters, Result& stResult, Error& stError) const;
 	template <typename C>
 	[[nodiscard]] TableQuery<C> Set(std::string sTable = C::DbTableName()) const;

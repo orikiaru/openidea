@@ -1,5 +1,6 @@
 #include "test_db.h"
 #include "oi_db_table.h"
+#include "oi_db_driver.h"
 #include "oi_duration.h"
 #include "oi_log.h"
 #include <limits>
@@ -7,6 +8,109 @@
 namespace
 {
 using OI::RpcData::DbSample;
+struct ControlTrace
+{
+	std::string sFail;
+	bool bThrow = false;
+	std::vector<std::string> vCommands;
+};
+
+class ControlConnection final : public OI::Db::Connection
+{
+	std::shared_ptr<ControlTrace> m_pTrace;
+
+  public:
+	explicit ControlConnection(std::shared_ptr<ControlTrace> pTrace)
+	    : m_pTrace(std::move(pTrace))
+	{
+	}
+	bool Healthy() const override
+	{
+		return true;
+	}
+	bool Reset(OI::Db::Error&) override
+	{
+		return true;
+	}
+	int32_t Execute(const OI::Db::BoundSql& stSql, OI::Db::Result&, OI::Db::Error& stError) override
+	{
+		m_pTrace->vCommands.push_back(stSql.sSql);
+		if (stSql.sSql != m_pTrace->sFail)
+		{
+			return OI_OK;
+		}
+		stError.iNativeCode = 9001;
+		if (m_pTrace->bThrow)
+		{
+			throw std::runtime_error("oi_private_exception_probe");
+		}
+		return OI_ERR_DB;
+	}
+};
+
+class ControlDriver final : public OI::Db::Driver
+{
+	std::shared_ptr<ControlTrace> m_pTrace;
+
+  public:
+	explicit ControlDriver(std::shared_ptr<ControlTrace> pTrace)
+	    : m_pTrace(std::move(pTrace))
+	{
+	}
+	std::unique_ptr<OI::Db::Connection> Connect(OI::Db::Error&) override
+	{
+		return std::make_unique<ControlConnection>(m_pTrace);
+	}
+};
+
+OI::Coro::TaskResult<int32_t> CheckManagedControls()
+{
+	int32_t iBad = 0;
+	for (const std::string sFail : {"BEGIN", "COMMIT", "ROLLBACK"})
+	{
+		for (const bool bThrow : {false, true})
+		{
+			auto pTrace = std::make_shared<ControlTrace>();
+			pTrace->sFail = sFail;
+			pTrace->bThrow = bThrow;
+			OI::Db::Client stClient(std::make_shared<ControlDriver>(pTrace), 1);
+			auto fnWork = [bReject = sFail == "ROLLBACK"](OI::Db::Client stContext) -> OI::Coro::TaskResult<int32_t>
+			{
+				OI::Db::Result stResult;
+				OI::Db::Error stError;
+				stError.ThrowIfFailed(co_await stContext.Call("work", {}, stResult, stError));
+				co_return bReject ? 701 : OI_OK;
+			};
+			const auto iCode = co_await stClient.ExecuteTransaction(fnWork);
+			const auto iClose = co_await stClient.Close();
+			std::vector<std::string> vExpected{"BEGIN"};
+			int32_t iExpected = bThrow ? OI_ERR_FAIL : OI_ERR_DB;
+			if (sFail != "BEGIN")
+			{
+				vExpected.push_back("work");
+				if (sFail == "COMMIT")
+				{
+					vExpected.push_back("COMMIT");
+				}
+				else
+				{
+					iExpected = 701;
+				}
+			}
+			if (sFail != "BEGIN" || bThrow)
+			{
+				vExpected.push_back("ROLLBACK");
+			}
+			if (iClose != OI_OK || iCode != iExpected || pTrace->vCommands != vExpected)
+			{
+				LOG_ERROR("managed control %s throw=%d code=%d commands=%zu", sFail.c_str(), bThrow, iCode, pTrace->vCommands.size());
+				++iBad;
+			}
+		}
+	}
+	co_return iBad;
+}
+
 OI::Coro::TaskResult<int32_t> ApplyCredit(OI::Db::Client& stClient, const std::string& sTable, const OI::Db::Predicate<DbSample>& stKey, const OI::Db::UpdateSet<DbSample>& stCredit, uint64_t& iAffected, OI::Db::Error& stError)
 {
 	OI::Db::Transaction stTx;
@@ -31,7 +135,13 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckExplicitTransaction(OI::Db::Client& s
 	auto stSeed = MakeFullRow();
 	stSeed.iId = 8105;
 	stSeed.iCount = 5;
-	if (co_await stMysql.Insert(sTable, stSeed, stError) != OI_OK)
+	int32_t iManagedBad = co_await CheckManagedControls();
+	auto fnInsert = [&sTable, &stSeed](OI::Db::Client stContext) -> OI::Coro::TaskResult<int32_t>
+	{
+		OI::Db::Error stInsertError;
+		co_return co_await stContext.Insert(sTable, stSeed, stInsertError);
+	};
+	if (co_await stMysql.ExecuteTransaction(fnInsert) != OI_OK)
 	{
 		co_return 1;
 	}
@@ -39,6 +149,57 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckExplicitTransaction(OI::Db::Client& s
 	const auto stTable = stMysql.Set<Row>(sTable);
 	const auto stObserverRows = stObserver.Set<Row>(sTable).Where(stKey);
 	const auto sLockedRead = "SELECT iCount FROM " + OI::Db::QuoteName(sTable) + " WHERE id=8105 FOR UPDATE NOWAIT";
+	uint32_t iObserved = 0;
+	auto iRead = co_await stObserver.Scalar(sLockedRead, {}, iObserved, stError);
+	Expect(iManagedBad, iRead == OI_OK && iObserved == 5, "managed commit visible to independent connection");
+	const auto iEmpty = co_await stMysql.ExecuteTransaction({});
+	Expect(iManagedBad, iEmpty == OI_ERR_INVALID_ARGUMENT, "empty callback rejected");
+	const int32_t vFailures[] = {702, OI_ERR_DECODE, OI_ERR_FAIL, OI_ERR_EXIST, OI_ERR_INVALID_ARGUMENT};
+	for (const int32_t iFailure : vFailures)
+	{
+		bool bWritten = false;
+		auto fnFail = [&sTable, &stSeed, &stKey, &bWritten, iFailure](OI::Db::Client stContext) -> OI::Coro::TaskResult<int32_t>
+		{
+			OI::Db::Error stWriteError;
+			uint64_t iChanged = 0;
+			OI::Db::UpdateSet<Row> stChange;
+			stChange.SetProperty(&Row::iCount, 8);
+			stWriteError.ThrowIfFailed(co_await stContext.Set<Row>(sTable).Where(stKey).ExecuteUpdate(stChange, iChanged, stWriteError));
+			bWritten = iChanged == 1;
+			co_await OI::Coro::yield(1);
+			switch (iFailure)
+			{
+			case OI_ERR_DECODE:
+				throw OI::Db::SqlError(OI_ERR_DECODE, "oi_private_exception_probe");
+			case OI_ERR_FAIL:
+				throw std::runtime_error("oi_private_exception_probe");
+			case OI_ERR_EXIST:
+			{
+				const auto iDuplicate = co_await stContext.Insert(sTable, stSeed, stWriteError);
+				if (iDuplicate != OI_ERR_EXIST || stWriteError.iNativeCode != 1062)
+				{
+					co_return OI_ERR_FAIL;
+				}
+				co_return OI_OK; // Deliberately swallow the error: a closed transaction cannot commit.
+			}
+			case OI_ERR_INVALID_ARGUMENT:
+			{
+				auto fnNested = [](OI::Db::Client) -> OI::Coro::TaskResult<int32_t>
+				{
+					co_return OI_OK;
+				};
+				co_return co_await stContext.ExecuteTransaction(fnNested);
+			}
+			default:
+				co_return iFailure;
+			}
+		};
+		const auto iFailureCode = co_await stMysql.ExecuteTransaction(fnFail);
+		Expect(iManagedBad, bWritten && iFailureCode == iFailure, "managed failure preserves code after write");
+		iRead = co_await stObserver.Scalar(sLockedRead, {}, iObserved, stError);
+		Expect(iManagedBad, iRead == OI_OK && iObserved == 5, "managed rollback complete and lock released before return");
+	}
+	LOG_TRACE("mysql managed transaction bad=%d", iManagedBad);
 	int32_t iBad = 0;
 	OI::Db::Transaction stTx;
 	int32_t iCode = co_await stMysql.BeginTransaction(stTx, stError);
@@ -227,5 +388,5 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckExplicitTransaction(OI::Db::Client& s
 	iCode = co_await stObserverRows.ExecuteDelete(iAffected, stError);
 	Expect(iWriteBad, iCode == OI_OK && iAffected == 1, "remove only the transaction fixture row");
 	LOG_TRACE("mysql atomic field update bad=%d", iWriteBad);
-	co_return iBad + iWriteBad;
+	co_return iBad + iWriteBad + iManagedBad;
 }

@@ -517,6 +517,35 @@ struct Client::TransactionState
 	std::atomic_bool bBusy = false;
 	std::atomic_bool bFinished = false;
 	std::atomic_bool bAbandoned = false;
+	// Published by bFinished when a statement closes the transaction before the callback returns.
+	int32_t iStatementCode = OI_OK;
+	uint32_t iStatementNative = 0;
+	bool bCleanupFailed = false;
+	bool bCleanupException = false;
+	uint32_t iCleanupNative = 0;
+
+	void RecordFailure(int32_t iCode, const Error& stError)
+	{
+		iStatementCode = iCode;
+		iStatementNative = stError.iNativeCode;
+		bCleanupFailed = stError.stCleanup.bFailed;
+		bCleanupException = stError.stCleanup.bException;
+		iCleanupNative = stError.stCleanup.iNativeCode;
+	}
+
+	static void LogFailure(const char* pPhase, int32_t iCode, const Error& stError, bool bException, int32_t iRollback = OI_OK) noexcept
+	{
+		// A failing log sink must not replace the transaction result or terminate destruction.
+		try
+		{
+			const auto& stCleanup = stError.stCleanup;
+			LOG_ERROR("transaction phase=%s code=%d native=%u exception=%d cleanup_failed=%d cleanup_native=%u cleanup_exception=%d rollback_code=%d",
+			    pPhase, iCode, stError.iNativeCode, bException, stCleanup.bFailed, stCleanup.iNativeCode, stCleanup.bException, iRollback);
+		}
+		catch (...)
+		{
+		}
+	}
 
 	explicit TransactionState(std::shared_ptr<State> pPoolLocal)
 	    : pPool(std::move(pPoolLocal))
@@ -529,6 +558,10 @@ struct Client::TransactionState
 			Error stError;
 			const bool bReusable = State::Rollback(*pConnection, stError);
 			pPool->Release(std::move(pConnection), bReusable, stError);
+			if (stError.stCleanup.bFailed)
+			{
+				LogFailure("abandoned", OI_ERR_FAIL, stError, false);
+			}
 		}
 	}
 	static void Destroy(TransactionState* pState) noexcept
@@ -601,18 +634,28 @@ struct Client::TransactionState
 		}
 		catch (...)
 		{
-			if (pConnection)
+			if (pConnection && iOperation != Operation::Rollback)
 			{
 				State::Rollback(*pConnection, stError);
+			}
+			if (iOperation == Operation::Execute)
+			{
+				RecordFailure(OI_ERR_FAIL, stError);
 			}
 			pPool->Release(std::move(pConnection), false, stError);
 			bFinished = true;
 			throw;
 		}
 		pPool->Release(std::move(pConnection), bReusable, stError);
+		if (iOperation == Operation::Execute)
+		{
+			RecordFailure(iCode, stError);
+		}
 		bFinished = true;
 		return iCode;
 	}
+
+	static OI::Coro::TaskResult<int32_t> RunManaged(Client stClient, TransactionCallback fnWork);
 
 	static OI::Coro::TaskResult<int32_t> Dispatch(std::shared_ptr<TransactionState> pOwner, Operation iOperation, std::vector<BoundSql> vStatements,
 	    Result* pResult, std::vector<Result>* pResults, Error& stError)
@@ -659,6 +702,89 @@ struct Client::TransactionState
 		co_return iCode;
 	}
 };
+
+OI::Coro::TaskResult<int32_t> Client::ExecuteTransaction(TransactionCallback fnWork) const
+{
+	return TransactionState::RunManaged(*this, std::move(fnWork));
+}
+
+OI::Coro::TaskResult<int32_t> Client::TransactionState::RunManaged(Client stClient, TransactionCallback fnWork)
+{
+	if (!fnWork)
+	{
+		LogFailure("empty_callback", OI_ERR_INVALID_ARGUMENT, {}, false);
+		co_return OI_ERR_INVALID_ARGUMENT;
+	}
+	OI::Db::Transaction stTx;
+	Error stError;
+	int32_t iCode = OI_ERR_FAIL;
+	const char* pPhase = "begin";
+	bool bException = false;
+	try
+	{
+		iCode = co_await stClient.BeginTransaction(stTx, stError);
+		if (iCode == OI_OK)
+		{
+			pPhase = "callback";
+			iCode = co_await fnWork(stTx.Context());
+			if (iCode == OI_OK && !stTx.m_pOwner->bFinished)
+			{
+				pPhase = "commit";
+				iCode = co_await stTx.Commit(stError);
+			}
+		}
+	}
+	catch (const SqlError& stException)
+	{
+		bException = true;
+		iCode = stException.iCode == OI_OK ? OI_ERR_FAIL : stException.iCode;
+	}
+	catch (...)
+	{
+		bException = true;
+		iCode = OI_ERR_FAIL;
+	}
+
+	const auto& pOwner = stTx.m_pOwner;
+	if (pOwner && pOwner->bFinished && pOwner->iStatementCode != OI_OK)
+	{
+		// The driver already attempted rollback. Never commit an ignored statement failure.
+		pPhase = "execute";
+		if (iCode == OI_OK)
+		{
+			iCode = pOwner->iStatementCode;
+		}
+		stError.iNativeCode = pOwner->iStatementNative;
+		stError.stCleanup.bFailed = pOwner->bCleanupFailed;
+		stError.stCleanup.bException = pOwner->bCleanupException;
+		stError.stCleanup.iNativeCode = pOwner->iCleanupNative;
+	}
+	int32_t iRollback = OI_OK;
+	if (iCode != OI_OK && pOwner && !pOwner->bFinished)
+	{
+		Error stRollback;
+		try
+		{
+			iRollback = co_await stTx.Rollback(stRollback);
+		}
+		catch (...)
+		{
+			iRollback = OI_ERR_FAIL;
+			stRollback.stCleanup.bException = true;
+		}
+		stError.stCleanup = std::move(stRollback.stCleanup);
+		if (iRollback != OI_OK)
+		{
+			stError.stCleanup.bFailed = true;
+			stError.stCleanup.iNativeCode = stRollback.iNativeCode;
+		}
+	}
+	if (iCode != OI_OK || stError.stCleanup.bFailed)
+	{
+		LogFailure(pPhase, iCode, stError, bException, iRollback);
+	}
+	co_return iCode;
+}
 
 bool Client::SameContext(const Client& stOther) const noexcept
 {

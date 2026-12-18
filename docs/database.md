@@ -415,6 +415,40 @@ if (iRet != OI_OK)
 
 ## 事务
 
+`Client::ExecuteTransaction` 接收按值传入的事务回调：
+
+```cpp
+using TransactionCallback = std::function<OI::Coro::TaskResult<int32_t>(Client)>;
+[[nodiscard]] OI::Coro::TaskResult<int32_t> ExecuteTransaction(TransactionCallback fnWork) const;
+```
+
+回调使用框架传入的事务上下文，按顺序等待每次操作并检查错误。以下示例的具名闭包一直存活到事务调用结束：
+
+```cpp
+auto fnTransaction = [iId](OI::Db::Client stTx) -> OI::Coro::TaskResult<int32_t>
+{
+    OI::Db::Error stError;
+    auto stRows = stTx.Set<Row>().Where(OI::Db::Cond(&Row::iId) == iId);
+    std::optional<Row> stRecord;
+    stError.ThrowIfFailed(co_await stRows.SingleOrDefault(stRecord, stError));
+    if (!stRecord || stRecord->bActive)
+    {
+        co_return OI_OK;
+    }
+    uint64_t iAffected = 0;
+    stError.ThrowIfFailed(co_await stRows.Where(OI::Db::Cond(&Row::bActive) == false)
+        .ExecuteDelete(iAffected, stError));
+    co_return OI_OK;
+};
+const int32_t iStatus = co_await stMysql.ExecuteTransaction(fnTransaction);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+```
+
+回调返回 0 且事务仍开放时提交；返回非零时，若事务仍开放则尝试回滚并返回原码。驱动执行 SQL 失败会尝试回滚并关闭事务，即使回调忽略错误并返回 0，也不会提交，而是返回该语句的失败码；回调返回非零时保留回调的错误码。`SqlError` 保留其非零状态码，状态码为 0 的 `SqlError` 和其他异常返回 `OI_ERR_FAIL`。空回调返回 `OI_ERR_INVALID_ARGUMENT`。框架记录失败阶段和清理失败，不输出敏感值。提交失败时结果可能不确定，不自动重试；成功提交后外部无法回滚。回调必须使用传入的事务上下文，依次等待操作，不能让上下文或从它创建的查询逃逸，也不能嵌套事务。
+
 以清理停用记录为例。记录不存在或当前仍启用时返回成功。删除时再次校验停用状态，其他事务在读取后启用记录也不会误删。示例在返回框架状态码的业务协程中运行，外层按项目约定处理数据库异常。
 
 ```cpp

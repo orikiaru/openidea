@@ -91,7 +91,7 @@ def parse_wake_metrics(text, case, hooks, budget=""):
 MYSQL_SECTIONS = (
     "row mapping", "typed query", "query operators", "query failures", "query writes",
     "query relations", "joined projection and paging", "explicit transaction", "atomic field update", "sql export",
-    "post-join filters", "group filters", "versioned update",
+    "post-join filters", "group filters", "versioned update", "managed transaction",
     "query fixture", "transaction affected rows", "native FLOAT roundtrip",
     "cell predicates", "all field types batch", "error handling", "rows", "done",
 )
@@ -139,6 +139,17 @@ class DbCase(Case):
                 parse_wake_metrics(text, case, hooks, os.environ["OI_WAKE_P99_LIMIT_US"])
         elif case == "mysql":
             check_mysql_sections(text, os.environ.get("OI_TEST_MYSQL_ISOLATED") == "1")
+            for marker in (
+                "phase=begin code=-18 native=9001 exception=0",
+                "phase=commit code=-18 native=9001 exception=0",
+                "phase=callback code=702 native=0 exception=0",
+                "phase=callback code=-11 native=0 exception=1",
+                "phase=callback code=-1 native=0 exception=1",
+                "phase=execute code=-4 native=1062",
+                "phase=callback code=701 native=0 exception=0 cleanup_failed=1 cleanup_native=9001 cleanup_exception=0 rollback_code=-18",
+                "phase=callback code=701 native=0 exception=0 cleanup_failed=1 cleanup_native=9001 cleanup_exception=1 rollback_code=-1",
+            ):
+                assert "transaction " + marker in text, marker
             assert re.search(r"database failure code=-11 database=\S+ table=<unknown> column=required_id missing", text)
             assert re.search(r"database failure code=-18 database=\S+ stage=prepare native=1054 sqlstate=42S22", text)
             assert re.search(r"database failure code=-3 database=\S+ stage=connect native=1045 sqlstate=28000", text)
