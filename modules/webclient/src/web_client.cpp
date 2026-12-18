@@ -199,6 +199,35 @@ OI::Coro::Task WebClient::PoolRelease(std::string sControlUrl, OI::Http::Respons
 	stResponse = co_await OI::Http::Client::GetUrl(sControlUrl + "/release");
 }
 
+OI::Coro::Task WebClient::PoolPost(std::string sUrl, OI::Http::Response& stResponse)
+{
+	OI::Http::ClientOptions stOptions;
+	stOptions.iTimeoutMilliseconds = 120;
+	stResponse = co_await OI::Http::Client::PostUrl(sUrl, "queued", "text/plain", stOptions);
+}
+
+OI::Coro::Task WebClient::RunPoolDeadline(int32_t iPort, int32_t iControlPort)
+{
+	const std::string sBase = "http://127.0.0.1:" + std::to_string(iPort);
+	const std::string sControl = "http://127.0.0.1:" + std::to_string(iControlPort);
+	OI::Http::Response stHold;
+	OI::Http::Response stExpired;
+	auto stHolding = PoolGet(sBase + "/hold-one", 5000, false, stHold);
+	auto stReady = co_await OI::Http::Client::GetUrl(sControl + "/ready");
+	auto stQueued = PoolPost(sBase + "/expired", stExpired);
+	// 夹具从收到控制请求起再等 180 ms，先于一秒时间轮释放唯一的连接。
+	auto stRelease = co_await OI::Http::Client::GetUrl(sControl + "/release");
+	co_await stQueued;
+	co_await stHolding;
+	auto stAfter = co_await OI::Http::Client::PostUrl(sBase + "/valid", "accepted", "text/plain");
+	const bool bOk = stReady.iStatus == 200 && stRelease.iStatus == 200 && stHold.iCode == OI_OK &&
+	                 stHold.sBody == "/hold-one" && stExpired.iCode == OI_ERR_TIMEOUT && stExpired.iStatus == 0 &&
+	                 stAfter.iCode == OI_OK && stAfter.iStatus == 200 && stAfter.sBody == "accepted";
+	LOG_TRACE("pool deadline expired=%d hold=%d after=%d bad=%d", stExpired.iCode, stHold.iStatus, stAfter.iStatus, bOk ? 0 : 1);
+	fflush(stdout);
+	OI::Thread::ThreadPool::GetInstance().RequestStop(bOk ? 0 : 1);
+}
+
 OI::Coro::Task WebClient::PoolQueue(std::string sBase, std::string sControlUrl, OI::Http::Response& stQueued, OI::Http::Response& stQueuedSuccess, OI::Http::Response& stReady, OI::Http::Response& stRelease, OI::Http::Response& stCountBusy, OI::Http::Response& stCountOther, OI::Http::Response& stBytesBusy)
 {
 	stReady = co_await OI::Http::Client::GetUrl(sControlUrl + "/ready");
@@ -513,11 +542,13 @@ OI::Coro::Task WebClient::Run()
 	int32_t iPoolControlPort = 0;
 	bool bUrlCase = false;
 	bool bPoolCase = false;
+	bool bPoolDeadline = false;
 	bool bDisconnectCase = false;
 	bool bBodylessCase = false;
 	bool bCheckEchoHeader = false;
 	int32_t iStreamFixturePort = 0;
 	TryGetConfig("WebClient.pool_case", bPoolCase);
+	TryGetConfig("WebClient.pool_deadline", bPoolDeadline);
 	TryGetConfig("WebClient.disconnect_case", bDisconnectCase);
 	TryGetConfig("WebClient.bodyless_case", bBodylessCase);
 	TryGetConfig("WebClient.pool_control_port", iPoolControlPort);
@@ -548,6 +579,11 @@ OI::Coro::Task WebClient::Run()
 	if (bDisconnectCase)
 	{
 		co_await RunDisconnectRegression(iPortLocal, iPoolControlPort);
+		co_return;
+	}
+	if (bPoolDeadline)
+	{
+		co_await RunPoolDeadline(iPortLocal, iPoolControlPort);
 		co_return;
 	}
 	if (bPoolCase)

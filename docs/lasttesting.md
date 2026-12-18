@@ -10,6 +10,16 @@ Linux 上游容器回报：基线 `3c2fb4d` 加同一组 8 个文件，`diff HEA
 - 协程压力均为挂起和唤醒各 100000、完成 1000000，`bad=0`。Windows 单线程：workers=1、bytes_per=211、live_ns=196、wake_ns=133、churn_ns=277；多线程：workers=3、bytes_per=272、live_ns=658、wake_ns=240、churn_ns=592。Linux 单线程：workers=1、bytes_per=179、live_ns=143、wake_ns=49、live_rate=6993006、churn_ns=153、churn_rate=6535947；多线程：workers=3、bytes_per=199、live_ns=698、wake_ns=269、live_rate=1432664、churn_ns=685、churn_rate=1459854。
 - Linux 序列化压力为 1000×128、编解码各千万次：array `-O2` 编译 386 秒、编码 2778 ns、解码 1186 ns；switch `-O2 -flto=4` 编译 106 秒、编码 2458 ns、解码 385 ns。编译参数不同，不作横向比较。
 
+## 2026-12-14 HTTP 排队截止、数据库、Redis 取消与 RPC 回调专项
+
+版本 `3c2fb4d` 加工作区改动。Windows 原生 MSVC Release 和 WSL GCC 13 各跑单线程、多线程四路，Web、Redis、Hold、真 MySQL（含 `registry-static`）均通过。测试前后按归属清理成功。本次是专项，未运行全仓 `all`。
+
+- Windows 单线程同夹具旧版出现过期 POST。当前版额外连续 3 次过期请求到达数为 0，原连接有效 POST 到达 1 次。
+- MySQL 每路比较 323 条结果、106 次写后整表镜像和 2 张最终表。越界经独立读回确认拒绝整条写入，字符集不兼容阻止 ALTER，并核对中文和二进制回读。
+- Redis 显式释放和后台析构时，三条命令仍在途，等待抢锁的协程返回 -17，锁键从存在变为消失。RPC 覆盖错误来源、重复断连和提前退出。
+- Windows 首轮漏开测试钩子，重编后每路释放探针为 32、残留为 0，四项均重新运行通过。
+- Linux 多线程首次运行库复制失败，重建后保存挂载盘日志时权限失败，改用 WSL 原生目录保存日志并重跑通过。
+
 全量四组都通过时，改写下面的「全量」，只留最近一次。写明日期、平台、线程模式、通过项数，以及机器的 CPU 型号和实测频率。只跑了部分用例不要写成全量通过。操作步骤仍在 [testing.md](testing.md)。
 
 ## 最近一次压测（2026-12-11，bb07983）

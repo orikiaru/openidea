@@ -85,6 +85,25 @@ def check_mysql_migrations(client, env, directory):
     sql(export(wide, "widetext"))
     equal(sql("SELECT CHARACTER_MAXIMUM_LENGTH, CHARACTER_SET_NAME FROM information_schema.COLUMNS "
               "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='widetext' AND COLUMN_NAME='sName'"), "16380\tutf8mb4")
+    # Same VARCHAR length, incompatible character set. Refuse before adding a new column or converting data.
+    sql("INSERT INTO widetext VALUES (1,'original'); "
+        "ALTER TABLE widetext MODIFY sName VARCHAR(16380) CHARACTER SET latin1 NOT NULL")
+    evolved = wide.replace("}", "2 [dbtype VARBINARY 4] string sRaw; }")
+    migration = export(evolved, "widetext")
+    sql(migration, error="widetext: column sName expects utf8mb4, found latin1")
+    inspect = ("SELECT COLUMN_NAME,IFNULL(CHARACTER_SET_NAME,'binary') FROM information_schema.COLUMNS "
+               "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='widetext' ORDER BY ORDINAL_POSITION")
+    equal(sql(inspect), "iId\tbinary\nsName\tlatin1")
+    equal(sql("SELECT sName FROM widetext"), "original")
+    sql("ALTER TABLE widetext MODIFY sName VARCHAR(16380) CHARACTER SET utf8mb4 NOT NULL, DEFAULT CHARACTER SET latin1")
+    sql(migration, error="widetext: expected utf8mb4 table default")
+    equal(sql(inspect), "iId\tbinary\nsName\tutf8mb4")
+    sql("ALTER TABLE widetext DEFAULT CHARACTER SET utf8mb4")
+    sql(migration)
+    sql(migration)
+    sql("INSERT INTO widetext VALUES (2,CONVERT(X'E4B8AD' USING utf8mb4),X'00FF')")
+    equal(sql("SELECT HEX(sName),HEX(sRaw) FROM widetext WHERE iId=2"), "E4B8AD\t00FF")
+    print("mysql charset PASS: column drift, table default, no partial ALTER, utf8mb4 and binary round-trip", flush=True)
 
     # Import the actual application and framework deliverables, including their complete type mappings.
     for file in ("dbsample.sql", "framework/oi_service_instance.sql"):

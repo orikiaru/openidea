@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 
 from proto_parse import ParseType, TypeNames
-from serialize_data_parse import DbIndexDefinition, DbColumnDefault, DB_COLUMN_NAME, SerializeDataType
+from serialize_data_parse import DbIndexDefinition, DbColumnDefault, DbTypeBase, DB_COLUMN_NAME, DB_TEXT_TYPES, SerializeDataType
 
 
 HISTORY = "-- oi-mysql-history-v1 "
@@ -135,6 +135,14 @@ def render_sql(table, history):
     actual = "TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '%s'" % table
     lines.append("SET @oi_error = COALESCE(@oi_error, IF(EXISTS (SELECT 1 FROM information_schema.TABLES WHERE %s"
                  " AND (TABLE_TYPE <> 'BASE TABLE' OR ENGINE <> 'InnoDB')), 'expected an InnoDB table', NULL));" % actual)
+    if any(DbTypeBase(col["sql"]) in DB_TEXT_TYPES for col in columns):
+        # COLUMN_TYPE does not include a text column's character set. New columns inherit the table default.
+        lines += [
+            "SET @oi_error = COALESCE(@oi_error, (SELECT CONCAT('column ', COLUMN_NAME, ' expects utf8mb4, found ', CHARACTER_SET_NAME)",
+            "    FROM information_schema.COLUMNS WHERE %s AND CHARACTER_SET_NAME <> 'utf8mb4' LIMIT 1));" % actual,
+            "SET @oi_error = COALESCE(@oi_error, (SELECT CONCAT('expected utf8mb4 table default, found ', TABLE_COLLATION)",
+            "    FROM information_schema.TABLES WHERE %s AND SUBSTRING_INDEX(TABLE_COLLATION, '_', 1) <> 'utf8mb4' LIMIT 1));" % actual,
+        ]
     has_pk = "EXISTS (SELECT 1 FROM information_schema.STATISTICS WHERE %s AND INDEX_NAME = 'PRIMARY')" % actual
     pk_changed = has_pk
     if primary:
@@ -182,6 +190,12 @@ def render_sql(table, history):
 def missing_clause(table_filter, view, attr, name, ddl):
     return ("SET @oi_changes = IF(EXISTS (SELECT 1 FROM information_schema.%s WHERE %s AND %s = '%s'),\n"
             "    @oi_changes, CONCAT_WS(', ', @oi_changes, '%s'));" % (view, table_filter, attr, name, ddl))
+
+
+def encode_script(table, history):
+    body = render_sql(table, history)
+    header = HISTORY + json.dumps(history, separators=(",", ":")) + "\n"
+    return header + CHECKSUM + sha256((header + body).encode()).hexdigest() + "\n" + body
 
 
 def read_history(path):
@@ -232,6 +246,10 @@ def export_mysql_scripts(datas, directory, baseline_only=False):
                 schema = table_schema(data, types)
                 history = read_history(path) if path.exists() else []
                 if history and history[-1] == schema:
+                    # A generator fix must reach previously exported schemas without adding a fake version.
+                    script = encode_script(table, history)
+                    if script != path.read_text(encoding="utf-8"):
+                        pending.append((path, script, "refreshed checks, schema v%d unchanged" % len(history)))
                     continue
                 old = history[-1] if history else {"columns": [], "primary": schema["primary"], "indexes": {}}
                 added, indexed = schema_changes(old, schema)
@@ -246,9 +264,7 @@ def export_mysql_scripts(datas, directory, baseline_only=False):
                           " then export the new protocol.")
                     return False
                 history.append(schema)
-                body = render_sql(table, history)
-                headers = HISTORY + json.dumps(history, separators=(",", ":")) + "\n"
-                script = headers + CHECKSUM + sha256((headers + body).encode()).hexdigest() + "\n" + body
+                script = encode_script(table, history)
                 note = "v%d: added columns [%s], indexes [%s]" % (len(history), ", ".join(added), ", ".join(indexed))
                 if nested:
                     note += ", nested encoding [%s]" % ", ".join(nested)

@@ -1,5 +1,5 @@
 -- oi-mysql-history-v1 [{"columns":[{"name":"name","sql":"VARCHAR(64)","seq":0,"type":"std::string","json":false,"auto":false},{"name":"id","sql":"INT","seq":1,"type":"int32_t","json":false,"auto":false},{"name":"ip","sql":"VARCHAR(64)","seq":2,"type":"std::string","json":false,"auto":false},{"name":"port","sql":"VARCHAR(8)","seq":3,"type":"std::string","json":false,"auto":false},{"name":"zone","sql":"VARCHAR(32)","seq":4,"type":"std::string","json":false,"auto":false}],"primary":["name","id"],"indexes":{}}]
--- oi-mysql-sha256 92b7e2882865d5bb7ca778a835e81858fd998385bd66272fa4ff214eeb82cf29
+-- oi-mysql-sha256 88f7dc1edb816806f08e0982408f9aa65086dc2e69a1ba5b3b4dddf6f9d94ef1
 -- Import into the target database with mysql. Keep this file under version control.
 CREATE TABLE IF NOT EXISTS `oi_service_instance` (
     `name` VARCHAR(64) NOT NULL,
@@ -27,6 +27,10 @@ SET @oi_error = (SELECT CONCAT('column ', c.COLUMN_NAME, ' differs from protocol
            OR (NOT e.auto_id AND c.EXTRA NOT IN ('', 'DEFAULT_GENERATED'))) LIMIT 1);
 DROP TEMPORARY TABLE _oi_expected_columns;
 SET @oi_error = COALESCE(@oi_error, IF(EXISTS (SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'oi_service_instance' AND (TABLE_TYPE <> 'BASE TABLE' OR ENGINE <> 'InnoDB')), 'expected an InnoDB table', NULL));
+SET @oi_error = COALESCE(@oi_error, (SELECT CONCAT('column ', COLUMN_NAME, ' expects utf8mb4, found ', CHARACTER_SET_NAME)
+    FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'oi_service_instance' AND CHARACTER_SET_NAME <> 'utf8mb4' LIMIT 1));
+SET @oi_error = COALESCE(@oi_error, (SELECT CONCAT('expected utf8mb4 table default, found ', TABLE_COLLATION)
+    FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'oi_service_instance' AND SUBSTRING_INDEX(TABLE_COLLATION, '_', 1) <> 'utf8mb4' LIMIT 1));
 SET @oi_error = COALESCE(@oi_error, IF(NOT EXISTS (SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'oi_service_instance' AND INDEX_NAME = 'PRIMARY') OR EXISTS (SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'oi_service_instance' AND INDEX_NAME = 'PRIMARY' GROUP BY INDEX_NAME
         HAVING COUNT(*) <> 2 OR SUM(CASE WHEN ((SEQ_IN_INDEX = 1 AND BINARY COLUMN_NAME = 'name') OR (SEQ_IN_INDEX = 2 AND BINARY COLUMN_NAME = 'id')) AND NON_UNIQUE = 0
             AND SUB_PART IS NULL AND COLLATION = 'A' AND INDEX_TYPE = 'BTREE' AND IS_VISIBLE = 'YES'

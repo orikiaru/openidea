@@ -414,6 +414,12 @@ class DisconnectControlHandler(http.server.BaseHTTPRequestHandler):
 
 
 class PoolRegressionHandler(UrlRegressionHandler):
+    def do_POST(self):
+        self.server.requests.append((self.path, self.connection, time.monotonic()))
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.posts.append((self.path, body))
+        self.respond(body)
+
     def finish(self):
         try:
             super().finish()
@@ -455,6 +461,8 @@ class PoolControlHandler(http.server.BaseHTTPRequestHandler):
                 self.send_error(503)
                 return
         elif self.path == "/release":
+            if target.deadline_case:
+                time.sleep(0.180)
             target.released_at = time.monotonic()
             target.release.set()
         else:
@@ -465,12 +473,16 @@ class PoolControlHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
 
-def check_http_pool(work, cfg):
+def check_http_pool(work, cfg, *, deadline=False):
     server = PoolRegressionServer(("127.0.0.1", 0), PoolRegressionHandler)
     server.daemon_threads = True
     server.requests, server.responses, server.closed = [], [], []
     server.busy_started, server.fresh_done = threading.Event(), threading.Event()
-    server.holds = {"/hold-one": threading.Event(), "/hold-two": threading.Event()}
+    server.deadline_case = deadline
+    server.posts = []
+    server.holds = {"/hold-one": threading.Event()}
+    if not deadline:
+        server.holds["/hold-two"] = threading.Event()
     server.release, server.accepted, server.released_at = threading.Event(), [], None
     control = http.server.ThreadingHTTPServer(("127.0.0.1", 0), PoolControlHandler)
     control.daemon_threads = True
@@ -482,9 +494,20 @@ def check_http_pool(work, cfg):
     try:
         config = (REPO / "deploy/config/webclient.toml").read_text(encoding="utf-8-sig")
         config = config.replace('port = 18080', 'port = %d' % server.server_address[1])
-        config += '\npool_case = true\npool_control_port = %d\n[HttpClientPool]\nmax_connections_per_server = 2\nmax_waiting_per_server = 2\nmax_waiting_bytes_per_server = 1024\nidle_timeout_ms = 500\n' % control.server_address[1]
+        config += '\npool_control_port = %d\n' % control.server_address[1]
+        if deadline:
+            config += 'pool_deadline = true\n[Timer]\noffset_ms = 1000\n[HttpClientPool]\nmax_connections_per_server = 1\n'
+        else:
+            config += 'pool_case = true\n[HttpClientPool]\nmax_connections_per_server = 2\nmax_waiting_per_server = 2\nmax_waiting_bytes_per_server = 1024\nidle_timeout_ms = 500\n'
         (cfg / "webclient.toml").write_text(config, encoding="utf-8")
         client = subprocess.run([str(work / ("webclient" + SUFFIX))], cwd=work, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        if deadline:
+            assert [path for path, _, _ in server.requests] == ["/hold-one", "/valid"], (server.requests, client.stdout, client.stderr)
+            assert server.posts == [("/valid", b"accepted")], server.posts
+            assert len(server.accepted) == 1 and server.requests[0][1] is server.requests[1][1], server.accepted
+            assert client.returncode == 0 and "pool deadline expired=-2 hold=200 after=200 bad=0" in client.stdout, (client.stdout, client.stderr)
+            print("HTTP pool deadline PASS: expired POST absent, valid POST once on original connection", flush=True)
+            return
         assert client.returncode == 0 and "pool regression bad=0" in client.stdout, (client.returncode, client.stdout, client.stderr)
         requests = {path: (conn, at) for path, conn, at in server.requests}
         waiting = set(requests) & {"/queued-success", "/count-busy", "/count-other"}

@@ -1,5 +1,6 @@
 #pragma once
 #include "oi_errno.h"
+#include "oi_poll.h"
 #include "oi_redis_lock.h"
 #include "oi_singleton.h"
 #include <algorithm>
@@ -56,8 +57,19 @@ struct RedisLockLease
 	OI::Thread::NativeMutex stResultMutex;
 	int32_t iResult = kPending;
 	std::coroutine_handle<> stWaiter;
+#ifdef _SINGLE_THREAD_
+	Net::Poll::QueuedCall stWake;
+#endif
 	int64_t iWaitDeadline = 0;
 	static void ArmWaitTimeout(const std::shared_ptr<RedisLockLease>& pLease);
+
+	void Cancel()
+	{
+		if (iStatus.exchange(OI_ERR_CANCELLED) == kPending)
+		{
+			Finish(OI_ERR_CANCELLED);
+		}
+	}
 
 	bool Finish(int32_t iCode, const std::shared_ptr<RedisLockLease>& pGranted = {})
 	{
@@ -93,6 +105,21 @@ struct RedisLockLease
 		}
 		if (stResume)
 		{
+#ifdef _SINGLE_THREAD_
+			// 最后一份业务引用可在后台线程销毁。挂起的 Acquire 帧持有租约，
+			// 唯一取得 stWaiter 的完成方投递一次，直到 poll 取走节点才会恢复。
+			auto& stPoll = Net::Poll::GetInstance();
+			if (!stPoll.InLoopThread())
+			{
+				stWake.fnCall = [](void* pHandle)
+				{
+					Coro::Schedule(std::coroutine_handle<>::from_address(pHandle));
+				};
+				stWake.pArgument = stResume.address();
+				stPoll.PostOnLoop(stWake);
+				return iCode == OI_OK;
+			}
+#endif
 			Coro::Schedule(stResume);
 		}
 		return iCode == OI_OK;

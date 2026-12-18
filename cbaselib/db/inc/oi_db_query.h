@@ -302,6 +302,32 @@ class UpdateSet
 	std::vector<std::string> m_vNames;
 	bool m_bValid = true;
 
+	template <typename M, typename V>
+	static bool FitsNumber(V stValue)
+	{
+		if constexpr (std::same_as<M, bool>)
+		{
+			return stValue == 0 || stValue == 1;
+		}
+		else if constexpr (std::is_floating_point_v<M>)
+		{
+			const auto dValue = static_cast<double>(stValue);
+			return std::isfinite(dValue) && std::abs(dValue) <= (std::numeric_limits<M>::max)();
+		}
+		else if constexpr (std::is_floating_point_v<V>)
+		{
+			// 最大 64 位整数转 double 会向上舍入，用二的幂作为开区间上界。
+			const auto dLimit = std::ldexp(1.0, std::numeric_limits<M>::digits);
+			const auto dLower = std::is_signed_v<M> ? -dLimit : 0.0;
+			return stValue >= dLower && stValue < dLimit && std::trunc(stValue) == stValue;
+		}
+		else
+		{
+			using Wide = std::conditional_t<std::is_signed_v<V>, int64_t, uint64_t>;
+			return std::in_range<M>(static_cast<Wide>(stValue));
+		}
+	}
+
 	template <typename M>
 	bool Target(M C::*pMember)
 	{
@@ -320,13 +346,30 @@ class UpdateSet
 	}
 
   public:
-	template <typename M>
-	UpdateSet& SetProperty(M C::*pMember, std::type_identity_t<M> stValue)
+	template <typename M, typename V = M>
+	    requires DbComparisonValue<V, M>
+	UpdateSet& SetProperty(M C::*pMember, V stValue)
 	{
+		if constexpr (std::is_arithmetic_v<M>)
+		{
+			if (!FitsNumber<M>(stValue))
+			{
+				m_bValid = false;
+				return *this;
+			}
+		}
+		else if constexpr (std::same_as<M, std::string> && std::is_pointer_v<V>)
+		{
+			if (!stValue)
+			{
+				m_bValid = false;
+				return *this;
+			}
+		}
 		if (Target(pMember))
 		{
 			C stRow{};
-			stRow.*pMember = std::move(stValue);
+			stRow.*pMember = static_cast<M>(std::move(stValue));
 			try
 			{
 				m_stAssignments.vParameters.push_back(FindField(pMember)->fnEncode(stRow));

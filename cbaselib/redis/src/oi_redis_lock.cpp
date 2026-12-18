@@ -34,7 +34,7 @@ RedisLock::~RedisLock()
 	auto pLease = m_pLease.exchange(nullptr);
 	if (pLease)
 	{
-		pLease->iStatus.store(OI_ERR_CANCELLED);
+		pLease->Cancel();
 		RedisLockManager::Remove(pLease, true);
 	}
 }
@@ -236,7 +236,7 @@ Coro::TaskResult<int32_t> RedisLock::ReleaseOwned(std::shared_ptr<Lease> pLease)
 	{
 		co_return OI_ERR_NOT_FOUND;
 	}
-	pLease->iStatus.store(OI_ERR_CANCELLED);
+	pLease->Cancel();
 	const bool bDelete = RedisLockManager::Remove(pLease, false);
 	if (!bDelete)
 	{

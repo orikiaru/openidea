@@ -1953,6 +1953,75 @@ static OI::Coro::TaskResult<int> CheckShortHoldLimit()
 	co_return bPassed ? 0 : 1;
 }
 
+static OI::Coro::TaskResult<int32_t> BlockLockReplies()
+{
+	const auto stReply = co_await OI::Redis::CallRedis({"BLPOP", "oi:test:cancel:empty", "1"});
+	if (stReply.GetRet() != OI_OK || stReply.pReply->type != REDIS_REPLY_NIL)
+	{
+		co_return OI_ERR_FAIL;
+	}
+	co_return OI_OK;
+}
+
+static OI::Coro::TaskResult<int> CheckPendingLockCancel(bool bDrop)
+{
+	// 夹具限定一条上游连接。按序提交 BLPOP、SET、EXISTS，第三条能观察到补偿前的旧令牌。
+	const std::string sKey = bDrop ? "oi:test:cancel:drop" : "oi:test:cancel:release";
+	auto& stClient = OI::Redis::RedisClient::GetInstance();
+	const auto iStart = OI::Timer::SteadyMilliseconds();
+	auto stBlock = BlockLockReplies();
+	auto pLock = std::make_unique<OI::Redis::RedisLock>(sKey, 20000);
+	auto stWaiting = pLock->TryAcquire(500);
+	int64_t iBeforeDelete = -1;
+	auto stProbe = OI::Redis::RedisExists(sKey, iBeforeDelete);
+	// 多线程下命令先投递给 poll，等待实际登记后再触发取消。
+	while (stClient.PendingCount() < 3 && OI::Timer::SteadyMilliseconds() - iStart < 350)
+	{
+		co_await OI::Coro::yield(10);
+	}
+	const auto iPending = stClient.PendingCount();
+	int32_t iCancel = OI_OK;
+	if (bDrop)
+	{
+		auto fnDrop = [pLock = std::move(pLock)]() mutable -> int32_t
+		{
+			pLock.reset();
+			return OI_OK;
+		};
+		iCancel = co_await OI::Coro::RunBlocking(std::move(fnDrop));
+	}
+	else
+	{
+		iCancel = co_await pLock->Release();
+	}
+	const auto iCode = co_await stWaiting;
+	const auto iRemaining = stClient.PendingCount();
+	const auto iElapsed = OI::Timer::SteadyMilliseconds() - iStart;
+	const auto iBlock = co_await stBlock;
+	const auto iProbe = co_await stProbe;
+	int64_t iExists = -1;
+	const auto iUntil = OI::Timer::SteadyMilliseconds() + 2000;
+	do
+	{
+		if (co_await OI::Redis::RedisExists(sKey, iExists) != OI_OK)
+		{
+			iExists = -1;
+			break;
+		}
+		if (iExists == 0)
+		{
+			break;
+		}
+		co_await OI::Coro::yield(10);
+	} while (OI::Timer::SteadyMilliseconds() < iUntil);
+	const int32_t iExpected = bDrop ? OI_OK : OI_ERR_NOT_FOUND;
+	const bool bOk = iCancel == iExpected && iCode == OI_ERR_CANCELLED && iPending >= 3 && iRemaining >= 3 &&
+	                 iElapsed < 500 && iBlock == OI_OK && iProbe == OI_OK && iBeforeDelete == 1 && iExists == 0;
+	LOG_TRACE("redis pending lock drop=%d code=%d pending=%zu/%zu elapsed=%lld before=%lld after=%lld bad=%d",
+	    bDrop, iCode, iPending, iRemaining, static_cast<long long>(iElapsed), static_cast<long long>(iBeforeDelete), static_cast<long long>(iExists), bOk ? 0 : 1);
+	co_return bOk ? 0 : 1;
+}
+
 static OI::Coro::TaskResult<int> CheckRedisLock()
 {
 	using OI::Redis::RedisLock;
@@ -2245,6 +2314,13 @@ OI::Coro::Task TestRedis::Check()
 	m_iFailed += co_await CheckTypedNativeCommands();
 	m_iFailed += co_await CheckExpandedCommands();
 	m_iFailed += co_await CheckExpiry();
+	bool bPendingLock = false;
+	TryGetConfig("Regression.redis_pending_lock", bPendingLock);
+	if (bPendingLock)
+	{
+		m_iFailed += co_await CheckPendingLockCancel(false);
+		m_iFailed += co_await CheckPendingLockCancel(true);
+	}
 	m_iFailed += co_await CheckRedisLock();
 	m_iFailed += co_await CheckShortHoldLimit();
 	m_iFailed += co_await CheckReleasedLockTimer();

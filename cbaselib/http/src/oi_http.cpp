@@ -1,5 +1,6 @@
 #include "oi_http.h"
 #include "oi_config.h"
+#include "oi_duration.h"
 #include "oi_tcp_channel.h"
 #include "oi_singleton.h"
 #include <compare>
@@ -310,7 +311,11 @@ struct Call::Request
 	sid_t iSessionId = INVALID_SID;
 	std::vector<Net::NetAddr> vCandidates;
 	size_t iNextCandidate = 0;
-	uint64_t iDeadlineMilliseconds = 0;
+	int64_t iDeadlineMilliseconds = 0;
+	bool Expired() const
+	{
+		return Timer::SteadyMilliseconds() >= iDeadlineMilliseconds;
+	}
 	std::list<std::shared_ptr<Request>>::iterator itWaiting;
 	HttpDial* pDial = nullptr; // poll thread only
 
@@ -1054,7 +1059,7 @@ void HttpSessionManager::EnqueueOnLoop(const Pending& pCall)
 		return;
 	}
 	const int32_t iTimeout = pCall->iTimeoutMilliseconds > 0 ? pCall->iTimeoutMilliseconds : 5000;
-	pCall->iDeadlineMilliseconds = uv_now(Net::Poll::GetInstance().Loop()) + iTimeout;
+	pCall->iDeadlineMilliseconds = Timer::SteadyMilliseconds() + iTimeout;
 	// Only a live call needs a timeout. Completed requests and their bodies can be released immediately.
 	std::weak_ptr<Call::Request> pWeak = pCall;
 	const int32_t iTimerCode = Timer::BaseTimerManager::GetInstance().AddTimer([pWeak]()
@@ -1094,6 +1099,12 @@ void HttpSessionManager::Pump(const Origin& stOrigin, Pool& stPool)
 		if (pCall->Cancelled())
 		{
 			Publish(pCall, OI_ERR_CANCELLED, "cancelled");
+			continue;
+		}
+		// 时间轮可能还没推进到下一跳。已出队的请求不能再由 Finish 摘链。
+		if (pCall->Expired())
+		{
+			Publish(pCall, OI_ERR_TIMEOUT, "timeout");
 			continue;
 		}
 		if (pCall->bReuse)
@@ -1142,6 +1153,11 @@ void HttpSessionManager::DialNext(const Pending& pCall)
 {
 	while (pCall->iNextCandidate < pCall->vCandidates.size())
 	{
+		if (pCall->Expired())
+		{
+			Finish(pCall, OI_ERR_TIMEOUT, "timeout");
+			return;
+		}
 		auto& stAddress = pCall->vCandidates[pCall->iNextCandidate++];
 		Net::NetSocket stSocket;
 		stSocket.Attach(stAddress.CreateTcp(true));
@@ -1170,7 +1186,7 @@ void HttpSessionManager::DialNext(const Pending& pCall)
 		if (pCall->iNextCandidate < pCall->vCandidates.size())
 		{
 			// Keep part of the original request deadline for untried addresses.
-			const uint64_t iNow = uv_now(Net::Poll::GetInstance().Loop());
+			const int64_t iNow = Timer::SteadyMilliseconds();
 			const size_t iAttempt = pCall->iNextCandidate;
 			const uint64_t iRemaining = pCall->iDeadlineMilliseconds > iNow ? pCall->iDeadlineMilliseconds - iNow : 0;
 			const int iSlice = static_cast<int>(std::max<uint64_t>(1, iRemaining / (1 + pCall->vCandidates.size() - iAttempt)));
@@ -1235,6 +1251,12 @@ void HttpSessionManager::Send(HttpSession& stSession, const Pending& pCall)
 	if (pCall->Cancelled())
 	{
 		Finish(pCall, OI_ERR_CANCELLED, "cancelled");
+		return;
+	}
+	// 建连和解析也计入预算。过期时尚未把任何请求字节交给发送队列。
+	if (pCall->Expired())
+	{
+		Finish(pCall, OI_ERR_TIMEOUT, "timeout");
 		return;
 	}
 	const bool bReady = stSession.BeginResponse(*pCall);

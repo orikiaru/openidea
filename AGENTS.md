@@ -40,7 +40,7 @@
 - 自有代码（基础库、模块、测试）加锁和等待一律用 `cbaselib/base/inc/oi_lock.h`：互斥用 `OI::Thread::Mutex` + `MutexGuard`，自旋用 `SpinLock` + `SpinLockGuard`，等待通知用 `MutexCond`（`Wait`、`WaitUntil`、`Signal`、`Broadcast`）。
 - 禁止直接写 `std::mutex`、`std::recursive_mutex`、`std::lock_guard`、`std::unique_lock`、`std::scoped_lock`、`std::condition_variable(_any)`。`oi_lock.h` 自身的实现和第三方源码除外。
 - `MutexCond` 不带条件参数，等待一律写成 `while (条件不满足) { Wait(...); }`，带超时的用 `WaitUntil` 的返回值退出循环，防虚假唤醒。
-- 单线程编译下这些锁和条件变量是空实现，不会真的阻塞；单线程路径不能靠它们等待，要转 poll。
+- 单线程编译下普通 `Mutex`、`SpinLock` 和 `MutexCond` 是空实现，不会真的阻塞；单线程路径不能靠它们等待，要转 poll。后台线程或跨线程析构共享状态需要真实同步时使用 `NativeMutex`、`NativeMutexGuard` 和 `NativeMutexCond`，两种线程构建都生效；不得持锁跨挂起，也不得在 poll 线程阻塞等待。
 - 封装里没有的能力（例如新的等待方式），先在 `oi_lock.h` 里补，单线程和多线程两套一起补，不在业务代码里绕过去用标准库。
 - 改代码时看到存量的标准库锁，一并换掉。
 - 可变资源按对象归属管理，普通事件掩码由 IO 线程变更；跨线程锁只用于真实共享状态和后台通知，先核对读写线程与生命周期。

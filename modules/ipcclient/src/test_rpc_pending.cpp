@@ -718,44 +718,78 @@ OI::Coro::TaskResult<int> TestRpcPending::CheckDeadlineBuckets()
 // 只在内部配对入口注入错误来源，不构造另一套网络客户端。
 int TestRpcPending::CheckRpcSource(sid_t iSessionId)
 {
+	struct Binding
+	{
+		uint64_t iCall = 0;
+		std::shared_ptr<std::atomic<int32_t>> pGuard = std::make_shared<std::atomic<int32_t>>(0);
+		~Binding()
+		{
+			OI::Rpc::RpcCallManager::GetInstance().Abandon(iCall);
+			OI::Rpc::RpcCallManager::WaitGuard(pGuard);
+		}
+	};
+
 	int iBadLocal = 0;
 	auto& stManagerLocal = IpcClient::GetInstance();
-	const auto iResponseIdLocal = ::OI::Rpc::RpcProtoId<::OI::RpcData::HoldRes>::iValue;
-	int iDecoded = 0, iResumed = 0, iResultLocal = -99;
-	uint64_t iCall = ::OI::Rpc::RpcCallManager::GetInstance().Bind(&stManagerLocal, iSessionId, iResponseIdLocal, {}, &iResultLocal, 0, [pDecoded = &iDecoded](::OI::Base::BytesStream&, sid_t)
-	{
-		++*pDecoded;
-		return true;
-	}, [&]()
+	auto& stCalls = OI::Rpc::RpcCallManager::GetInstance();
+	const auto iResponseIdLocal = OI::Rpc::RpcProtoId<OI::RpcData::HoldRes>::iValue;
+	const sid_t iFakeSessionId = iSessionId + 100000;
+	const auto stBefore = stCalls.WaitStats();
+	int32_t iResultLocal = -99;
+	std::atomic<int32_t> iDecoded{0}, iResumed{0};
+	auto fnResume = [&iResumed]()
 	{
 		++iResumed;
-	});
-	auto fnDeliver = [&](::OI::Rpc::ProtoSessionManager* pSource, sid_t iSourceSession)
-	{
-		::OI::Base::BytesStream stBody;
-		stBody << iCall;
-		::OI::Rpc::RpcCallManager::GetInstance().Deliver(iResponseIdLocal, stBody, pSource, iSourceSession);
 	};
-	fnDeliver(&stManagerLocal, iSessionId + 100000);
-	fnDeliver(&::OI::Rpc::RouteManager::GetInstance(), iSessionId);
-	if (iDecoded || iResumed)
 	{
-		++iBadLocal;
+		Binding stReply;
+		auto fnDecode = [&iDecoded](OI::Base::BytesStream&, sid_t)
+		{
+			++iDecoded;
+			return true;
+		};
+		stReply.iCall = stCalls.Bind(&stManagerLocal, iSessionId, iResponseIdLocal, {}, &iResultLocal, 0, fnDecode, fnResume, stReply.pGuard);
+		auto fnDeliver = [iCall = stReply.iCall, iResponse = iResponseIdLocal](OI::Rpc::ProtoSessionManager* pSource, sid_t iSourceSession)
+		{
+			OI::Base::BytesStream stBody;
+			stBody << iCall;
+			OI::Rpc::RpcCallManager::GetInstance().Deliver(iResponse, stBody, pSource, iSourceSession);
+		};
+		fnDeliver(&stManagerLocal, iFakeSessionId);
+		fnDeliver(&OI::Rpc::RouteManager::GetInstance(), iSessionId);
+		if (iDecoded || iResumed)
+		{
+			++iBadLocal;
+		}
+		fnDeliver(&stManagerLocal, iSessionId);
 	}
-	fnDeliver(&stManagerLocal, iSessionId);
 	if (iDecoded != 1 || iResumed != 1)
 	{
 		++iBadLocal;
 	}
 	iResumed = 0;
-	const sid_t iFakeSessionId = iSessionId + 100000;
-	::OI::Rpc::RpcCallManager::GetInstance().Bind(&stManagerLocal, iFakeSessionId, iResponseIdLocal, {}, &iResultLocal, 0, {}, [&]()
+	iResultLocal = -99;
 	{
-		++iResumed;
-	});
-	::OI::Rpc::RpcCallManager::GetInstance().FailSession(&stManagerLocal, iFakeSessionId);
-	::OI::Rpc::RpcCallManager::GetInstance().FailSession(&stManagerLocal, iFakeSessionId);
+		Binding stDisconnect;
+		stDisconnect.iCall = stCalls.Bind(&stManagerLocal, iFakeSessionId, iResponseIdLocal, {}, &iResultLocal, 0, {}, fnResume, stDisconnect.pGuard);
+		stCalls.FailSession(&stManagerLocal, iFakeSessionId);
+		stCalls.FailSession(&stManagerLocal, iFakeSessionId);
+	}
 	if (iResultLocal != OI_ERR_CONNECT || iResumed != 1)
+	{
+		++iBadLocal;
+	}
+	// 模拟未等到合法来源就退出，退出后再断连不能触发旧回调。
+	{
+		Binding stAbandoned;
+		stAbandoned.iCall = stCalls.Bind(&stManagerLocal, iFakeSessionId, iResponseIdLocal, {}, &iResultLocal, 0, {}, fnResume, stAbandoned.pGuard);
+		if (!stAbandoned.iCall || stCalls.SessionCalls(&stManagerLocal, iFakeSessionId) != 1)
+		{
+			++iBadLocal;
+		}
+	}
+	stCalls.FailSession(&stManagerLocal, iFakeSessionId);
+	if (iResumed != 1 || !SameWaitStats(stBefore))
 	{
 		++iBadLocal;
 	}

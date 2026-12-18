@@ -29,7 +29,7 @@ class RedisCase(Case):
             return text
         if case == "redis":
             text = text.replace("[RedisClient]", "[RedisClient]\nmax_send_queue_bytes = 1048576", 1)
-            text += "\n[Regression]\nredis_upstream_disconnect = true\nredis_send_budget = true\n"
+            text += "\n[Regression]\nredis_upstream_disconnect = true\nredis_send_budget = true\nredis_pending_lock = true\n"
         if case == "redis-queue-timeout":
             text = text.replace("[RedisClient]", "[RedisClient]\nmax_pending = 1", 1)
             text = replace(text, "timeout_ms", "100")
@@ -118,6 +118,8 @@ class RedisCase(Case):
                 assert "redis send budget rejected=16 recovered=16 pending=0 bad=0" in text
                 assert "redis millisecond expiry bad=0" in text
                 assert "redis lock ownership bad=0" in text
+                for drop in (0, 1):
+                    assert re.search(rf"redis pending lock drop={drop} code=-17 pending=\d+/\d+ elapsed=\d+ before=1 after=0 bad=0", text)
                 assert "redis shared guard timer ttl=-1 bad=0" in text
                 assert re.search(r"redis short hold limit ttl=\d+ expired=-2 stale=-7 bad=0", text)
                 assert "redis typed commands string rpcdata zset bad=0" in text

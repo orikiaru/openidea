@@ -144,6 +144,7 @@ def run_web(args):
                             if thread.is_alive():
                                 raise RuntimeError("IPv4 HTTP fixture failed to stop")
                 check_http_pool(work, cfg)
+                check_http_pool(work, cfg, deadline=True)
                 check_http_disconnect(work, cfg)
                 check_http_bodyless(work, cfg)
                 with temporary_https_certificates() as certificates:

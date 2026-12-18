@@ -2,6 +2,7 @@
 #include "oi_db_table.h"
 #include "oi_duration.h"
 #include "oi_log.h"
+#include <limits>
 
 namespace
 {
@@ -190,6 +191,39 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckExplicitTransaction(OI::Db::Client& s
 	Expect(iWriteBad, iCode == OI_ERR_INVALID_ARGUMENT && iAffected == 55, "unfiltered arithmetic rejected");
 	iCode = co_await stObserver.Scalar(sLockedRead, {}, iStored, stError);
 	Expect(iWriteBad, iCode == OI_OK && iStored == 5, "rejected writes preserve last committed balance");
+	OI::Db::UpdateSet<Row> stBoundary;
+	stBoundary.SetProperty(&Row::iMask, 255U).SetProperty(&Row::iCount, 0LL).SetProperty(&Row::iFlag, -128.0);
+	iCode = co_await stObserverRows.ExecuteUpdate(stBoundary, iAffected, stError);
+	Expect(iWriteBad, iCode == OI_OK && iAffected == 1, "in-range cross-type assignments succeed");
+	auto fnReject = [this, &stObserverRows, &iWriteBad](auto pMember, auto stValue)
+	{
+		OI::Db::UpdateSet<Row> stInvalidNumber;
+		stInvalidNumber.SetProperty(&Row::sName, "must not be written").SetProperty(pMember, stValue);
+		Expect(iWriteBad, stObserverRows.ToUpdateSql(stInvalidNumber).sSql.empty(), "invalid value rejects the entire statement");
+		return stInvalidNumber;
+	};
+	auto stOverflow = fnReject(&Row::iMask, 300U);
+	auto stNegative = fnReject(&Row::iCount, -1);
+	fnReject(&Row::iMask, 256U);
+	fnReject(&Row::iFlag, -129);
+	fnReject(&Row::iFlag, UINT64_MAX);
+	fnReject(&Row::bActive, 2);
+	fnReject(&Row::iToken, 0x1p64);
+	fnReject(&Row::iBalance, 0x1p63);
+	fnReject(&Row::iCount, 1.5);
+	fnReject(&Row::fRatio, (std::numeric_limits<double>::max)());
+	fnReject(&Row::dScore, std::numeric_limits<double>::quiet_NaN());
+	const OI::Db::UpdateSet<Row>* const vInvalid[] = {&stOverflow, &stNegative};
+	for (const auto* pInvalid : vInvalid)
+	{
+		iAffected = 99;
+		iCode = co_await stObserverRows.ExecuteUpdate(*pInvalid, iAffected, stError);
+		Expect(iWriteBad, iCode == OI_ERR_INVALID_ARGUMENT && stError.sStage == "build_statement" && iAffected == 99, "out of range before binding");
+	}
+	std::vector<std::tuple<uint8_t, uint32_t, int8_t, std::string>> vReadBack;
+	iCode = co_await stTable.Where(stKey).Select(&Row::iMask, &Row::iCount, &Row::iFlag, &Row::sName).ToList(vReadBack, stError);
+	const decltype(vReadBack) vUnchanged{{255, 0, -128, "credit"}};
+	Expect(iWriteBad, iCode == OI_OK && vReadBack == vUnchanged, "independent connection confirms no partial writes or integer wrap");
 	iCode = co_await stObserverRows.ExecuteDelete(iAffected, stError);
 	Expect(iWriteBad, iCode == OI_OK && iAffected == 1, "remove only the transaction fixture row");
 	LOG_TRACE("mysql atomic field update bad=%d", iWriteBad);

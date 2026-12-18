@@ -25,6 +25,24 @@ def generate(root, spec):
 
 
 class MysqlExportTest(unittest.TestCase):
+    def test_refresh_checks_without_new_schema_version(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            spec = "rpcdata Player db { 0 [dbkey] uint32_t iId; 1 [dbtype TEXT] string sName; }"
+            self.assertEqual(generate(root, spec).returncode, 0)
+            script = root / "sql/player.sql"
+            expected = script.read_bytes()
+            header, _, body = expected.split(b"\n", 2)
+            self.assertIn(b"CHARACTER_SET_NAME <> 'utf8mb4'", body)
+            legacy = body.replace(b"CHARACTER_SET_NAME <> 'utf8mb4'", b"FALSE")
+            digest = hashlib.sha256(header + b"\n" + legacy).hexdigest().encode()
+            script.write_bytes(header + b"\n-- oi-mysql-sha256 " + digest + b"\n" + legacy)
+            self.assertEqual(generate(root, spec).returncode, 0)
+            self.assertEqual(script.read_bytes(), expected)
+            timestamp = script.stat().st_mtime_ns
+            self.assertEqual(generate(root, spec).returncode, 0)
+            self.assertEqual(script.stat().st_mtime_ns, timestamp)
+
     def test_utf8mb4_varchar_length(self):
         spec = "rpcdata Player db { 0 [dbkey] uint32_t iId; 1 [db name] [dbtype %s] string sName; }"
         for length in (16384, 65535):
