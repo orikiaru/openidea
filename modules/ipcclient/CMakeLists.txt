@@ -8,6 +8,7 @@ set(MODULE_SRCS
         src/ipcclient.cpp
         src/test_db.cpp
         src/test_db_query.cpp
+        src/test_db_select.cpp
         src/test_db_sql.cpp
         src/test_db_script.cpp
         src/test_db_query_fixture.cpp

@@ -409,6 +409,21 @@ struct Field
 	bool bKey;
 	bool bAutoIncrement = false;
 	const char* pSqlDefault = "";
+	void (*fnSetNull)(C&) = nullptr;
+
+	bool Decode(const std::optional<std::string>& stCell, C& stRow) const
+	{
+		if (stCell)
+		{
+			return fnDecode(*stCell, stRow);
+		}
+		if (!fnSetNull)
+		{
+			return false;
+		}
+		fnSetNull(stRow);
+		return true;
+	}
 };
 
 template <typename C>
@@ -453,7 +468,7 @@ bool FromRow(C& stRow, const std::vector<std::string>& vColumns, const std::vect
 		{
 			if (vColumns[iColumn] == stField.pColumn)
 			{
-				if (vSeen[iField] || !vRow[iColumn] || !stField.fnDecode(*vRow[iColumn], stDecoded))
+				if (vSeen[iField] || !stField.Decode(vRow[iColumn], stDecoded))
 				{
 					return false;
 				}
@@ -507,7 +522,7 @@ bool FromCellMap(C& stRow, const CellMap& mCells)
 	for (const auto& stField : C::DbFields())
 	{
 		const auto it = mCells.find(stField.pColumn);
-		if (it != mCells.end() && (!it->second || !stField.fnDecode(*it->second, stDecoded)))
+		if (it != mCells.end() && !stField.Decode(it->second, stDecoded))
 		{
 			return false;
 		}

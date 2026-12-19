@@ -9,6 +9,14 @@ rpcdata DbChild json {
     1 string sText;
 }
 
+rpcdata DbNullableSample json db {
+    0 [dbkey] uint32_t iZone;
+    1 [dbkey] uint32_t iId;
+    2 [nullable] [dbtype VARCHAR 40] string sName;
+    3 [nullable] int32_t iCount;
+    4 [nullable] [dbjson] vector<int32_t> vTags;
+}
+
 rpcdata DbSample json db {
     0 [db id] [dbkey, autoincrement] int64_t iId; // 写入 0 时由 MySQL 分配 id。
     1 [db] [dbtype VARBINARY 64] string sName;

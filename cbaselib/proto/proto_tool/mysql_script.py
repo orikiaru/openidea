@@ -42,6 +42,8 @@ def table_schema(data, types):
         column = dict(name=field.db_name, sql=field.DbSqlType(), seq=field.seq,
                       type=field.GetType(), json=field.db_json, auto=field.auto_increment)
         nested = nested_types(field, types)
+        if field.nullable:
+            column["nullable"] = True
         if nested:
             column["nested"] = nested
         columns.append(column)
@@ -74,6 +76,8 @@ def schema_changes(old, new):
         for key, value in col.items():
             if key == "nested":
                 check_nested_column(col, columns[name])
+            elif key == "nullable" and not columns[name].get("nullable"):
+                raise ValueError("column %s cannot change nullable to NOT NULL" % name)
             elif columns[name][key] != value:
                 raise ValueError("column %s changed %s: %s -> %s" % (name, key, value, columns[name][key]))
     existing = set(old_names)
@@ -104,14 +108,29 @@ def index_check(table, name, columns, unique):
             (where, len(columns), " OR ".join(parts), int(not unique), len(columns)))
 
 
+def column_definition(col):
+    prefix = "`%s` %s" % (col["name"], col["sql"])
+    if col.get("nullable"):
+        return prefix + " NULL"
+    return prefix + " NOT NULL" + (" AUTO_INCREMENT" if col["auto"] else "") + DbColumnDefault(col["type"], col["json"])
+
+
 def render_sql(table, history):
     schema = history[-1]
     columns = schema["columns"]
     primary = schema["primary"]
     indexes = schema["indexes"]
-    definitions = ["`%s` %s NOT NULL%s%s" % (col["name"], col["sql"], " AUTO_INCREMENT" if col["auto"] else "",
-                                               DbColumnDefault(col["type"], col["json"]))
-                   for col in columns]
+    current = {col["name"]: col for col in columns}
+    nullable = [name for name, col in current.items() if col.get("nullable")]
+    required_before = {col["name"] for version in history[:-1] for col in version["columns"] if not col.get("nullable")}
+    widen = [name for name in nullable if name in required_before]
+    null_check = "c.IS_NULLABLE <> 'NO'"
+    if nullable:
+        names = ", ".join("'%s'" % name for name in nullable)
+        null_check = "c.IS_NULLABLE <> IF(e.name IN (%s), 'YES', 'NO')" % names
+        if widen:
+            null_check = "(%s AND e.name NOT IN (%s))" % (null_check, ", ".join("'%s'" % name for name in widen))
+    definitions = [column_definition(col) for col in columns]
     if primary:
         definitions.append("PRIMARY KEY (%s)" % ", ".join("`%s`" % col for col in primary))
     definitions.extend(DbIndexDefinition(name, index) for name, index in indexes.items())
@@ -127,7 +146,7 @@ def render_sql(table, history):
         "SET @oi_error = (SELECT CONCAT('column ', c.COLUMN_NAME, ' differs from protocol')",
         "    FROM information_schema.COLUMNS c LEFT JOIN _oi_expected_columns e ON e.name = BINARY c.COLUMN_NAME",
         "    WHERE c.TABLE_SCHEMA = DATABASE() AND c.TABLE_NAME = '%s'" % table,
-        "      AND (e.name IS NULL OR e.sql_type <> c.COLUMN_TYPE OR c.IS_NULLABLE <> 'NO'",
+        "      AND (e.name IS NULL OR e.sql_type <> c.COLUMN_TYPE OR " + null_check,
         "           OR (e.auto_id AND c.EXTRA <> 'auto_increment')",
         "           OR (NOT e.auto_id AND c.EXTRA NOT IN ('', 'DEFAULT_GENERATED'))) LIMIT 1);",
         "DROP TEMPORARY TABLE _oi_expected_columns;",
@@ -161,6 +180,11 @@ def render_sql(table, history):
         "SET @oi_changes = NULL;",
     ]
     previous = {"columns": [], "indexes": {}, "primary": primary}
+    for name in widen:
+        lines.append("SET @oi_changes = IF(EXISTS (SELECT 1 FROM information_schema.COLUMNS WHERE %s "
+                     "AND COLUMN_NAME = '%s' AND IS_NULLABLE = 'NO'),\n"
+                     "    CONCAT_WS(', ', @oi_changes, 'MODIFY COLUMN %s'), @oi_changes);" %
+                     (actual, name, column_definition(current[name])))
     for version, snapshot in enumerate(history, 1):
         added, indexed = schema_changes(previous, snapshot)
         nested = changed_nested_columns(previous, snapshot)
@@ -173,8 +197,7 @@ def render_sql(table, history):
             if name in primary or name not in added:
                 continue
             position = "AFTER `%s`" % snapshot["columns"][col_pos - 1]["name"] if col_pos else "FIRST"
-            default = DbColumnDefault(col["type"], col["json"])
-            clause = "ADD COLUMN `%s` %s NOT NULL%s %s" % (name, col["sql"], default, position)
+            clause = "ADD COLUMN %s %s" % (column_definition(current[name]), position)
             lines.append(missing_clause(actual, "COLUMNS", "COLUMN_NAME", name, clause))
         for name in indexed:
             clause = "ADD " + DbIndexDefinition(name, snapshot["indexes"][name])
@@ -256,7 +279,8 @@ def export_mysql_scripts(datas, directory, baseline_only=False):
                 nested = changed_nested_columns(old, schema)
                 missing = [col["name"] for col in old["columns"] if col["name"] in nested and "nested" not in col]
                 if baseline_only:
-                    if not history or added or indexed or nested != missing:
+                    if not history or added or indexed or nested != missing or any(
+                            a.get("nullable") != b.get("nullable") for a, b in zip(old["columns"], schema["columns"])):
                         raise ValueError("baseline must use the previously deployed protocol, without schema changes")
                 elif missing:
                     print("MySQL export refused:", path, "- missing nested encoding history for", ", ".join(missing),

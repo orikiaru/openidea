@@ -227,6 +227,16 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckExplicitTransaction(OI::Db::Client& s
 	Expect(iBad, iCode == OI_ERR_INVALID_ARGUMENT && stError.sStage == "build_statement", "join rejects pooled and transaction-bound sources");
 	const auto stCount = stScoped.Select(&Row::iCount);
 	std::vector<uint32_t> vCounts;
+	const auto stLocked = stScoped.ForUpdate();
+	Expect(iBad, stTable.ForUpdate().ToSql().sSql.empty() && stLocked.ToCountSql().sSql.empty() && stLocked.ToDeleteSql().sSql.empty(),
+	    "locking requires transaction and direct reads");
+	Expect(iBad, stLocked.Take(1).Where(stKey).ToSql().sSql.empty(), "locking a derived page rejected");
+	Expect(iBad, stLocked.Take(1).ToSql().sSql.ends_with("LIMIT ? FOR UPDATE"), "locking clause follows limit");
+	iCode = co_await stLocked.Select(&Row::iCount).ToList(vCounts, stError);
+	Expect(iBad, iCode == OI_OK && vCounts == std::vector<uint32_t>{5}, "typed locking read before any writes");
+	uint32_t iBlocked = 71;
+	iCode = co_await stObserver.Scalar(sLockedRead, {}, iBlocked, stError);
+	Expect(iBad, iCode != OI_OK && stError.iNativeCode == 3572 && iBlocked == 71, "independent NOWAIT rejected by read lock before debit");
 	iCode = co_await stCount.ToList(vCounts, stError);
 	Expect(iBad, iCode == OI_OK && vCounts == std::vector<uint32_t>{5}, "typed read supplies business branch input");
 	OI::Db::UpdateSet<Row> stDebit;

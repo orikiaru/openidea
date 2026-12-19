@@ -1,8 +1,87 @@
 #include "test_db.h"
+#include "oi_rpcdata_dbnullablesample.h"
 #include "oi_db_table.h"
 #include "oi_log.h"
 #include <cstdlib>
 #include <cstring>
+
+OI::Coro::TaskResult<int32_t> TestDb::CheckNullable(OI::Db::Client& stMysql)
+{
+	using Row = OI::RpcData::DbNullableSample;
+	int32_t iBad = 0;
+	OI::Db::Error stError;
+	Row stNull;
+	stNull.iZone = 5;
+	stNull.iId = 3;
+	Row stValue = stNull;
+	stValue.sName = "";
+	stValue.iCount = 0;
+	stValue.vTags.emplace();
+	Row stDecoded = stValue;
+	Expect(iBad, stDecoded.FromDbMap({{"sName", std::nullopt}}) && !stDecoded.sName && stDecoded.iCount == 0, "NULL clears just one mapped column");
+	Expect(iBad, !stDecoded.FromDbMap({{"iZone", std::nullopt}}) && stDecoded.iZone == 5, "primary key remains non-null");
+	Expect(iBad, stDecoded.FromJson(stNull.ToJson()) && !stDecoded.iCount && !stDecoded.vTags, "JSON null roundtrip");
+	Expect(iBad, stDecoded.FromJson(stValue.ToJson()) && stDecoded.iCount == 0 && stDecoded.sName == "" && stDecoded.vTags, "JSON zero roundtrip");
+	for (const auto* pRow : {&stNull, &stValue})
+	{
+		OI::Base::BytesStream stWire;
+		pRow->serialize(stWire);
+		stDecoded.deserialize(stWire);
+		Expect(iBad, stDecoded.sName == pRow->sName && stDecoded.iCount == pRow->iCount && stDecoded.vTags == pRow->vTags, "PB distinguishes absent and empty fields");
+	}
+	auto iCode = co_await stMysql.CreateTable<Row>(stError);
+	Expect(iBad, iCode == OI_OK, "create nullable sample");
+	const auto stRows = stMysql.Set<Row>().OrderBy(&Row::iId);
+	std::vector<Row> vRows;
+	for (const auto* pRow : {&stNull, &stValue, &stNull})
+	{
+		iCode = co_await stMysql.Upsert(*pRow, stError);
+		Expect(iBad, iCode == OI_OK, "upsert nullable composite key");
+		iCode = co_await stRows.ToList(vRows, stError);
+		Expect(iBad, iCode == OI_OK && vRows.size() == 1 && vRows.front().iZone == 5 && vRows.front().iId == 3 && vRows.front().sName == pRow->sName && vRows.front().iCount == pRow->iCount && vRows.front().vTags == pRow->vTags, "nullable upsert read back");
+	}
+	iCode = co_await stMysql.Update(stValue, stError, &Row::iCount);
+	Expect(iBad, iCode == OI_OK, "partial update zero");
+	iCode = co_await stRows.ToList(vRows, stError);
+	Expect(iBad, iCode == OI_OK && vRows.size() == 1 && !vRows.front().sName && vRows.front().iCount == 0, "unselected column untouched");
+	iCode = co_await stMysql.Update(stNull, stError, &Row::iCount);
+	Expect(iBad, iCode == OI_OK, "partial update explicit NULL");
+	Row stNew = stNull;
+	stNew.iId = 4;
+	const std::vector<Row> vConflict{stNew, stValue};
+	iCode = co_await stMysql.Insert(vConflict, stError);
+	Expect(iBad, iCode == OI_ERR_EXIST && stError.iNativeCode == 1062, "second insert fails with duplicate");
+	auto fnAbort = [&stNew, &stValue](OI::Db::Client stTx) -> OI::Coro::TaskResult<int32_t>
+	{
+		OI::Db::Error stWriteError;
+		stWriteError.ThrowIfFailed(co_await stTx.Insert(stNew, stWriteError));
+		stWriteError.ThrowIfFailed(co_await stTx.Upsert(stValue, stWriteError));
+		co_return 703;
+	};
+	iCode = co_await stMysql.ExecuteTransaction(fnAbort);
+	Expect(iBad, iCode == 703, "nullable transaction reaches business rollback");
+	iCode = co_await stRows.ToList(vRows, stError);
+	Expect(iBad, iCode == OI_OK && vRows.size() == 1 && !vRows.front().iCount && !vRows.front().sName, "batch and transaction reverted");
+	iCode = co_await stMysql.Upsert(vConflict, stError);
+	Expect(iBad, iCode == OI_OK, "batch upsert");
+	std::vector<std::optional<int32_t>> vCounts;
+	iCode = co_await stRows.Select(&Row::iCount).ToList(vCounts, stError);
+	Expect(iBad, iCode == OI_OK && vCounts == std::vector<std::optional<int32_t>>{0, std::nullopt}, "nullable projection after batch");
+	OI::Db::UpdateSet<Row> stTooLarge;
+	stTooLarge.SetProperty(&Row::iCount, UINT64_MAX);
+	const auto stOne = stMysql.Set<Row>().Where(OI::Db::Cond(&Row::iId) == 3);
+	Expect(iBad, stOne.ToUpdateSql(stTooLarge).sSql.empty(), "nullable numeric overflow rejected");
+	OI::Db::UpdateSet<Row> stClear;
+	stClear.SetProperty(&Row::iCount, std::nullopt);
+	uint64_t iAffected = 0;
+	iCode = co_await stOne.ExecuteUpdate(stClear, iAffected, stError);
+	Expect(iBad, iCode == OI_OK && iAffected == 1, "typed update binds explicit NULL");
+	bool bFound = false;
+	iCode = co_await stOne.Where(OI::Db::Cond(&Row::iCount).IsNull() && OI::Db::Cond(&Row::sName).Contains("")).Any(bFound, stError);
+	Expect(iBad, iCode == OI_OK && bFound, "typed NULL and nullable text predicates");
+	LOG_TRACE("mysql nullable columns bad=%d", iBad);
+	co_return iBad;
+}
 
 OI::Coro::TaskResult<int32_t> TestDb::CheckQueryMapping(OI::Db::Client& stMysql)
 {
@@ -146,6 +225,7 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckQueryOperators(OI::Db::Client& stMysq
 	if (pIsolated && std::strcmp(pIsolated, "1") == 0)
 	{
 		iBad += co_await CheckQueryMapping(stMysql);
+		iBad += co_await CheckNullable(stMysql);
 		const auto stAcross = stAll.Join(stPeer.Where(Cond(&DbSample::sName).Contains("ee")), &DbSample::iId, &DbSample::iId);
 		iCode = co_await stAcross.SelectLeft(&DbSample::iId).ToList(vRead, stError);
 		Expect(iBad, iCode == OI_OK && vRead == std::vector<int64_t>{6101}, "join reads the separate schema on the same connection");

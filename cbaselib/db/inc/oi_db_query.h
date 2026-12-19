@@ -78,6 +78,21 @@ class Predicate
 template <typename V>
 concept DbNumericParameter = (std::integral<V> && sizeof(V) <= sizeof(uint64_t)) || std::same_as<V, float> || std::same_as<V, double>;
 
+template <typename T>
+struct ColumnValue
+{
+	using Type = T;
+};
+
+template <typename T>
+struct ColumnValue<std::optional<T>>
+{
+	using Type = T;
+};
+
+template <typename T>
+using ColumnValueType = typename ColumnValue<T>::Type;
+
 template <typename V, typename M>
 concept DbComparisonValue = (std::is_arithmetic_v<M> && DbNumericParameter<V>) ||
                             (!std::is_arithmetic_v<M> && std::is_convertible_v<const V&, M> && !std::is_null_pointer_v<V>);
@@ -106,13 +121,13 @@ class Cond
 	template <typename V>
 	std::optional<Parameter> Encode(const Field<C>& stField, const V& stValue) const
 	{
-		if constexpr (std::is_arithmetic_v<M>)
+		if constexpr (std::is_arithmetic_v<ColumnValueType<M>> && DbNumericParameter<V>)
 		{
 			return EncodeDbValue(stValue);
 		}
 		else
 		{
-			if constexpr (std::is_pointer_v<V> && std::is_same_v<M, std::string>)
+			if constexpr (std::is_pointer_v<V> && std::is_same_v<ColumnValueType<M>, std::string>)
 			{
 				if (!stValue)
 				{
@@ -247,17 +262,17 @@ class Cond
 		return MakeIn(vValues);
 	}
 	[[nodiscard]] Predicate<C> StartsWith(const std::string& sPrefix) const
-	    requires std::same_as<M, std::string>
+	    requires std::same_as<ColumnValueType<M>, std::string>
 	{
 		return MatchLiteral(sPrefix, false, true);
 	}
 	[[nodiscard]] Predicate<C> Contains(const std::string& sText) const
-	    requires std::same_as<M, std::string>
+	    requires std::same_as<ColumnValueType<M>, std::string>
 	{
 		return MatchLiteral(sText, true, true);
 	}
 	[[nodiscard]] Predicate<C> EndsWith(const std::string& sSuffix) const
-	    requires std::same_as<M, std::string>
+	    requires std::same_as<ColumnValueType<M>, std::string>
 	{
 		return MatchLiteral(sSuffix, true, false);
 	}
@@ -373,15 +388,15 @@ class UpdateSet
 	    requires DbComparisonValue<V, M>
 	UpdateSet& SetProperty(M C::*pMember, V stValue)
 	{
-		if constexpr (std::is_arithmetic_v<M>)
+		if constexpr (std::is_arithmetic_v<ColumnValueType<M>> && DbNumericParameter<V>)
 		{
-			if (!FitsNumber<M>(stValue))
+			if (!FitsNumber<ColumnValueType<M>>(stValue))
 			{
 				m_bValid = false;
 				return *this;
 			}
 		}
-		else if constexpr (std::same_as<M, std::string> && std::is_pointer_v<V>)
+		else if constexpr (std::same_as<ColumnValueType<M>, std::string> && std::is_pointer_v<V>)
 		{
 			if (!stValue)
 			{
@@ -392,7 +407,14 @@ class UpdateSet
 		if (Target(pMember))
 		{
 			C stRow{};
-			stRow.*pMember = static_cast<M>(std::move(stValue));
+			if constexpr (std::is_arithmetic_v<ColumnValueType<M>> && DbNumericParameter<V>)
+			{
+				stRow.*pMember = static_cast<ColumnValueType<M>>(stValue);
+			}
+			else
+			{
+				stRow.*pMember = static_cast<M>(std::move(stValue));
+			}
 			try
 			{
 				m_stAssignments.vParameters.push_back(FindField(pMember)->fnEncode(stRow));
@@ -435,7 +457,7 @@ class TableQuery
 	auto Combine(const TableQuery<R>& stOther, std::tuple<M C::*...> stLeftKeys, std::tuple<N R::*...> stRightKeys) const
 	{
 		static_assert(sizeof...(M) != 0 && sizeof...(M) == sizeof...(N), "Join needs corresponding keys");
-		static_assert((((DbNumericParameter<M> && DbNumericParameter<N>) || (std::same_as<M, std::string> && std::same_as<N, std::string>)) && ...),
+		static_assert((((DbNumericParameter<ColumnValueType<M>> && DbNumericParameter<ColumnValueType<N>>) || (std::same_as<ColumnValueType<M>, std::string> && std::same_as<ColumnValueType<N>, std::string>)) && ...),
 		    "Join keys must both be numeric or both be strings");
 		auto fnNames = [](auto... pMembers)
 		{
@@ -576,6 +598,13 @@ class TableQuery
 	[[nodiscard]] TableQuery ThenByDescending(M C::*pMember) const
 	{
 		return Sort(pMember, true, true);
+	}
+	[[nodiscard]] TableQuery ForUpdate() const
+	{
+		auto stNext = *this;
+		stNext.m_stPlan.m_bValid = m_stPlan.m_bValid && m_stClient.HasTransactionContext();
+		stNext.m_stPlan.m_bForUpdate = true;
+		return stNext;
 	}
 	[[nodiscard]] TableQuery Take(int32_t iCount) const
 	{
@@ -770,7 +799,7 @@ class TableProjection
 			for (const auto* pField : stProjection.m_vFields)
 			{
 				const auto it = stRaw.mCells.find(pField->pColumn);
-				if (it == stRaw.mCells.end() || !it->second || !pField->fnDecode(*it->second, stRow))
+				if (it == stRaw.mCells.end() || !pField->Decode(it->second, stRow))
 				{
 					stError.sStage = "decode_row";
 					co_return OI_ERR_DECODE;

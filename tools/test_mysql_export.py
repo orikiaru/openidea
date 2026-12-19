@@ -25,6 +25,24 @@ def generate(root, spec):
 
 
 class MysqlExportTest(unittest.TestCase):
+    def test_nullable_history_and_rejections(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            strict = "rpcdata Player db { 0 [dbkey] uint32_t iId; 1 int32_t iScore; }"
+            self.assertEqual(generate(root, strict).returncode, 0)
+            relaxed = strict.replace("1 int32_t", "1 [nullable] int32_t")
+            self.assertEqual(generate(root, relaxed).returncode, 0)
+            script = root / "sql/player.sql"
+            saved = script.read_bytes()
+            self.assertIn(b"MODIFY COLUMN `iScore` INT NULL", saved)
+            self.assertEqual(generate(root, relaxed).returncode, 0)
+            for invalid in (strict, relaxed.replace("dbkey", "dbkey, nullable"),
+                            relaxed.replace("[nullable]", "[nullable, nodb]"),
+                            relaxed.replace("[nullable]", "[nullable, nullable]"),
+                            "rpcdata Player { 0 [nullable] int32_t iScore; }"):
+                self.assertNotEqual(generate(root, invalid).returncode, 0, invalid)
+                self.assertEqual(script.read_bytes(), saved)
+
     def test_refresh_checks_without_new_schema_version(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

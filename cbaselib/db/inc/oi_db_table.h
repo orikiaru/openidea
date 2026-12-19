@@ -19,6 +19,7 @@ struct ColumnSpec
 	Parameter stValue;
 	bool bAutoIncrement = false;
 	const char* pSqlDefault = "";
+	bool bNullable = false;
 };
 
 // 主键始终需要，部分更新只额外编码选中的列。
@@ -29,7 +30,7 @@ std::vector<ColumnSpec> DescribeRowValues(const C& stRow, bool bAllValues, const
 	vColumns.reserve(C::DbFields().size());
 	for (const auto& stField : C::DbFields())
 	{
-		ColumnSpec stColumn{stField.pColumn, stField.pSqlType, stField.bKey, {}, stField.bAutoIncrement, stField.pSqlDefault};
+		ColumnSpec stColumn{stField.pColumn, stField.pSqlType, stField.bKey, {}, stField.bAutoIncrement, stField.pSqlDefault, stField.fnSetNull != nullptr};
 		if (bAllValues || stField.bKey || std::find(vPicked.begin(), vPicked.end(), stColumn.sName) != vPicked.end())
 		{
 			stColumn.stValue = stField.fnEncode(stRow);
@@ -94,7 +95,7 @@ inline const ColumnSpec* FindColumn(const std::vector<ColumnSpec>& vColumns, con
 	return nullptr;
 }
 
-// CREATE TABLE IF NOT EXISTS，列都是 NOT NULL，主键是全部 [dbkey] 字段。没有主键时失败。
+// CREATE TABLE IF NOT EXISTS，只有显式可空列接受 NULL。没有主键时失败。
 template <typename C>
 int32_t BuildCreateTable(const std::string& sTable, BoundSql& stBoundSql)
 {
@@ -107,7 +108,7 @@ int32_t BuildCreateTable(const std::string& sTable, BoundSql& stBoundSql)
 	std::string sKeys;
 	for (const ColumnSpec& stColumn : vColumns)
 	{
-		sSql += QuoteName(stColumn.sName) + " " + stColumn.sSqlType + " NOT NULL";
+		sSql += QuoteName(stColumn.sName) + " " + stColumn.sSqlType + (stColumn.bNullable ? " NULL" : " NOT NULL");
 		if (stColumn.bAutoIncrement)
 		{
 			sSql += " AUTO_INCREMENT";

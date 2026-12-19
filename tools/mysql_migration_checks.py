@@ -35,6 +35,19 @@ def check_mysql_migrations(client, env, directory):
         return (project / "sql" / (table + ".sql")).read_text(encoding="utf-8")
 
     sql("CREATE DATABASE oi_schema_migration", database="oi_regression")
+    strict = "rpcdata NullTest db { 0 [dbkey] uint32_t iId; 1 int32_t iValue; }"
+    sql(export(strict, "nulltest"))
+    sql("INSERT INTO nulltest VALUES(1,0)")
+    relaxed = strict.replace("1 int32_t", "1 [nullable] int32_t").replace("}", "2 [nullable] string sLabel; }")
+    migration = export(relaxed, "nulltest")
+    sql(migration)
+    sql(migration)
+    equal(sql("SELECT iValue,sLabel IS NULL FROM nulltest"), "0\t1")
+    sql("UPDATE nulltest SET iValue=NULL, sLabel=''")
+    equal(sql("SELECT iValue IS NULL, LENGTH(sLabel) FROM nulltest"), "1\t0")
+    sql("ALTER TABLE nulltest MODIFY sLabel LONGBLOB NOT NULL")
+    sql(migration, error="nulltest: column sLabel differs from protocol")
+    print("mysql nullable migration PASS: widen, add, replay, drift")
     original = """rpcdata Player db {
         0 [db zone, dbkey] uint32_t iZone;
         1 [db role, dbkey, autoincrement] uint64_t iRole;

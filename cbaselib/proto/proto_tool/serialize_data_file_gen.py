@@ -5,6 +5,10 @@ import re
 def QualType(t):
     return re.sub(r'(?<![A-Za-z0-9_:])Bytes\b', '::OI::Base::Bytes', t)
 
+def MemberType(member):
+    value = QualType(member.type)
+    return "std::optional<%s>" % value if member.nullable else value
+
 class SerializeDataFileGen:
     def __init__(self, data: SerializeData, pb_dispatch="macro"):
         self.data = data
@@ -35,7 +39,7 @@ class SerializeDataFileGen:
                 if(m.value):
                     str += r' = __VALUE__'
                 str += r', '
-                str = str.replace(r'__TYPE__', QualType(m.type))
+                str = str.replace(r'__TYPE__', MemberType(m))
                 str = str.replace(r'__NAME__',m.name)
                 if(m.value):
                     str = str.replace(r'__VALUE__',m.value)
@@ -52,7 +56,10 @@ class SerializeDataFileGen:
     def GetPbSerialize(self):
         lines = []
         for index, m in enumerate(self.data.members):
-            lines.append("        os.WritePb({}, {});".format(self.GetFieldSeq(index, m), m.name))
+            if m.nullable:
+                lines.append("        if (%s) os.WritePb(%d, *%s);" % (m.name, self.GetFieldSeq(index, m), m.name))
+            else:
+                lines.append("        os.WritePb({}, {});".format(self.GetFieldSeq(index, m), m.name))
         if(len(lines) == 0):
             return ""
         return "\n".join(lines) + "\n"
@@ -60,8 +67,8 @@ class SerializeDataFileGen:
     def GetPbDeserialize(self):
         fields = sorted((self.GetFieldSeq(index, member), member)
                         for index, member in enumerate(self.data.members))
+        lines = ["        %s.reset();" % m.name for _, m in fields if m.nullable]
         if self.pb_dispatch == "switch":
-            lines = []
             if fields:
                 lines.append("        std::array<uint8_t, %d> seen{};" % len(fields))
             lines.extend([
@@ -84,7 +91,7 @@ class SerializeDataFileGen:
                         "                    throw ::OI::Base::ParserException();",
                         "                }",
                         "                seen[%d] = 1;" % index,
-                        "                os.ReadPb(field_size, %s);" % member.name,
+                        "                os.ReadPb(field_size, %s);" % (member.name + (".emplace()" if member.nullable else "")),
                         "                break;",
                     ])
                 lines.extend([
@@ -100,10 +107,10 @@ class SerializeDataFileGen:
                 "        return os;",
             ])
             return "\n".join(lines) + "\n"
-        lines = ["        static constexpr std::array<::OI::Base::PbField, %d> fields = {{" % len(fields)]
+        lines.append("        static constexpr std::array<::OI::Base::PbField, %d> fields = {{" % len(fields))
         for sequence, member in fields:
             lines.append("            OI_PB_FIELD(%s, %d, %s),"
-                         % (self.class_name, sequence, member.name))
+                         % (self.class_name, sequence, member.name + (".emplace()" if member.nullable else "")))
         lines.append("        }};")
         lines.append("        std::array<uint8_t, %d> seen{};" % len(fields))
         lines.append("        return os.ReadFields(this, fields, seen);")
@@ -113,7 +120,7 @@ class SerializeDataFileGen:
         if(self.member_declare_list == ""):
             for m in self.data.members:
                 #" m.type m.name{}; " 标量没出现在包里时要是 0，不能是未初始化的值
-                self.member_declare_list += QualType(m.type) + r' ' + m.name + r'{};' + '\n    ' 
+                self.member_declare_list += MemberType(m) + r' ' + m.name + r'{};' + '\n    '
         return self.member_declare_list        
              
     def DoReplace(self, file_data:str):
@@ -224,6 +231,15 @@ __COMPARE____JSON_METHODS____DB_METHODS__};
             if not m.json_name:
                 continue
             guard = 'in.isMember("%s") &&' % m.json_name
+            if m.nullable:
+                if m.json_option == "required":
+                    lines.append('        if (!in.isMember("%s")) return false;' % m.json_name)
+                lines.append('        if (in.isMember("%s"))' % m.json_name)
+                lines.append('        {')
+                lines.append('            if (in["%s"].isNull()) decoded.%s.reset();' % (m.json_name, m.name))
+                lines.append('            else if (!::OI::Rpc::FromJsonValue(in["%s"], decoded.%s.emplace())) return false;' % (m.json_name, m.name))
+                lines.append('        }')
+                continue
             if m.json_option == "required":
                 guard = '!in.isMember("%s") ||' % m.json_name
             lines.append('        if (%s !::OI::Rpc::FromJsonValue(in["%s"], decoded.%s)) return false;' % (guard, m.json_name, m.name))
@@ -247,6 +263,11 @@ __COMPARE____JSON_METHODS____DB_METHODS__};
             if not m.json_name:
                 continue
             write = '::OI::Rpc::ToJsonValue(out["%s"], %s);' % (m.json_name, m.name)
+            if m.nullable:
+                lines.append('        if (%s) ::OI::Rpc::ToJsonValue(out["%s"], *%s);' % (m.name, m.json_name, m.name))
+                if m.json_option != "omitempty":
+                    lines.append('        else out["%s"] = Json::Value(Json::nullValue);' % m.json_name)
+                continue
             if m.json_option == "omitempty":
                 condition = "this->%s != 0" % m.name
                 if m.type == "std::string" or m.type.startswith(("std::vector<", "std::map<")):
@@ -271,6 +292,19 @@ __COMPARE____JSON_METHODS____DB_METHODS__};
         sql_type = '"%s"' % member.DbSqlType()
         flags = ["true" if member.db_key else "false"]
         default = DbColumnDefault(member.GetType(), member.db_json)
+        if member.nullable:
+            return ('{"%s",\n'
+                    '                +[](const %s& stRow) -> ::OI::Db::Parameter\n'
+                    '                {\n'
+                    '                    if (!stRow.%s) return nullptr;\n'
+                    '                    return ::OI::Db::EncodeDb%s(*stRow.%s);\n'
+                    '                },\n'
+                    '                +[](const std::string& sBytes, %s& stRow) -> bool\n'
+                    '                {\n'
+                    '                    return ::OI::Db::DecodeDb%s(sBytes, stRow.%s.emplace());\n'
+                    '                }, %s, false, false, "", +[](%s& stRow) { stRow.%s.reset(); }}' %
+                    (member.db_name, self.class_name, member.name, codec, member.name,
+                     self.class_name, codec, member.name, sql_type, self.class_name, member.name))
         if member.auto_increment or default:
             flags.append("true" if member.auto_increment else "false")
         if default:
@@ -312,7 +346,7 @@ __COMPARE____JSON_METHODS____DB_METHODS__};
         lines.append("    static const ::OI::Db::Field<%s>* DbFindField(M %s::*pMember)" % (self.class_name, self.class_name))
         lines.append("    {")
         for index, member in enumerate(members):
-            lines.append("        if constexpr (std::is_same_v<M, %s>)" % QualType(member.GetType()))
+            lines.append("        if constexpr (std::is_same_v<M, %s>)" % MemberType(member))
             lines.append("        {")
             lines.append("            if (pMember == &%s::%s)" % (self.class_name, member.name))
             lines.append("            {")

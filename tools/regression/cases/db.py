@@ -91,7 +91,7 @@ def parse_wake_metrics(text, case, hooks, budget=""):
 MYSQL_SECTIONS = (
     "row mapping", "typed query", "query operators", "query failures", "query writes",
     "query relations", "joined projection and paging", "explicit transaction", "atomic field update", "sql export",
-    "post-join filters", "group filters", "versioned update", "managed transaction",
+    "post-join filters", "select expressions", "group filters", "versioned update", "managed transaction",
     "query fixture", "transaction affected rows", "native FLOAT roundtrip",
     "cell predicates", "all field types batch", "error handling", "rows", "done",
 )
@@ -100,7 +100,7 @@ MYSQL_SECTIONS = (
 def check_mysql_sections(text, isolated):
     expected = {f"mysql {name} bad": "0" for name in MYSQL_SECTIONS}
     if isolated:
-        expected.update({"mysql default_table bad": "0", "mysql mapped query bad": "0", "mysql query lock timeout": "1205",
+        expected.update({"mysql default_table bad": "0", "mysql mapped query bad": "0", "mysql nullable columns bad": "0", "mysql query lock timeout": "1205",
                          "mysql query observed waiters": "2", "mysql query deadlock": "1213"})
     observed = {name: [] for name in expected}
     for line in text.splitlines():

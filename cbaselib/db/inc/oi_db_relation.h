@@ -63,6 +63,7 @@ class QueryPlan
 	std::vector<Step> m_vPages;
 	Step m_stStep;
 	bool m_bValid;
+	bool m_bForUpdate = false;
 	explicit QueryPlan(std::string sTable);
 	QueryPlan(const std::string& sDatabase, const std::string& sTable);
 	Step& AfterPage();
@@ -172,7 +173,7 @@ class JoinColumns
 		for (const auto& stColumn : m_vColumns)
 		{
 			const auto it = stRaw.mCells.find(stColumn.sAlias);
-			if (it == stRaw.mCells.end() || !it->second || !stColumn.pField->fnDecode(*it->second, stRow))
+			if (it == stRaw.mCells.end() || !stColumn.pField->Decode(it->second, stRow))
 			{
 				return false;
 			}
@@ -596,7 +597,7 @@ class GroupQuery
 			const auto itValue = stRaw.mCells.find("oi_value");
 			C stRow{};
 			V stValue{};
-			if (itKey == stRaw.mCells.end() || !itKey->second || !pField->fnDecode(*itKey->second, stRow) ||
+			if (itKey == stRaw.mCells.end() || !pField->Decode(itKey->second, stRow) ||
 			    itValue == stRaw.mCells.end() || !itValue->second || !DecodeDbValue(*itValue->second, stValue))
 			{
 				stError.sStage = "decode_row";

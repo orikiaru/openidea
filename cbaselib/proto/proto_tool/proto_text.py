@@ -185,6 +185,11 @@ def ApplyFieldMarker(lex, member, word):
             return lex.fail("db and nodb" if member.no_db else "repeated dbjson marker")
         member.db_json = True
         return True
+    if word == "nullable":
+        if member.nullable:
+            return lex.fail("repeated nullable marker")
+        member.nullable = True
+        return True
     if word == "dbkey":
         if member.no_db or member.db_key:
             return lex.fail("db and nodb" if member.no_db else "repeated dbkey marker")
@@ -225,7 +230,7 @@ def ParseMarkerGroup(lex, member):
             if previous != "json":
                 return lex.fail("expected a single option immediately after json")
             member.json_option = word
-        elif word not in FIELD_MARKERS:
+        elif word not in FIELD_MARKERS and word != "nullable":
             return lex.fail("unknown field marker " + word)
         elif not ApplyFieldMarker(lex, member, word):
             return None

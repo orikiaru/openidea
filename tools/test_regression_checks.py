@@ -414,7 +414,8 @@ class MysqlSectionChecks(unittest.TestCase):
         lock = "ipcclient-1:mysql query observed waiters=2"
         timeout = "ipcclient-1:mysql query lock timeout=1205"
         deadlock = "ipcclient-1:mysql query deadlock=1213"
-        isolated = "\n".join((base, "ipcclient-1:mysql default_table bad=0", "ipcclient-1:mysql mapped query bad=0", lock, timeout, deadlock))
+        isolated = "\n".join((base, "ipcclient-1:mysql default_table bad=0", "ipcclient-1:mysql mapped query bad=0",
+                              "ipcclient-1:mysql nullable columns bad=0", lock, timeout, deadlock))
         check_mysql_sections(isolated, True)
         marker = "ipcclient-1:mysql query relations bad=0"
         for invalid in (isolated.replace(marker, ""), isolated + "\n" + marker,

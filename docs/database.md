@@ -38,7 +38,7 @@ MySQL 配置必须指定非空数据库名、1 至 65535 的有效端口，以�
 
 | 接口 | 操作 |
 | --- | --- |
-| `CreateTable<Row>(stError)` | 建表，列为 `NOT NULL`，使用全部 `[dbkey]` 主键 |
+| `CreateTable<Row>(stError)` | 建表，`[nullable]` 列为 `NULL`，其余列为 `NOT NULL`，使用全部 `[dbkey]` 主键 |
 | `Insert(stRow, stError)` | 整行插入，主键冲突由数据库报错 |
 | `Upsert(stRow, stError)` | 整行写入，主键存在时更新非主键列 |
 | `Select(stRow, stError, 成员...)` | 按行中主键查询，不传成员读整行 |
@@ -231,6 +231,88 @@ const auto sCheckScript = stSql.ToMySqlScript();
 
 `stSql.ToMySqlScript()` 返回包含实际参数值的 MySQL 检查脚本，须在独立校验会话中一次执行完整脚本。脚本会执行语句，导出更新或删除后直接执行会真正修改数据库；应选用可丢弃的测试数据和环境。脚本含实值，不要记录到日志或共享材料。SQL 语句本身不是合法 UTF-8 时拒绝导出并返回空字符串；字符串参数含非法 UTF-8 时使用二进制字面量保留原始字节。其他无法生成脚本的情况也返回空字符串。
 
+### 组合 SQL 表达式
+
+`OI::Db::SqlSelect`（包含 `oi_db_select.h`）用于把关联、条件、投影和聚合组合成**一条 SQL**。`ToSql()` 返回 SQL 和按顺序绑定的参数；用 `Client::QueryRows` 配合 `RowMapping` 读取结果，见[执行与结果](#执行与结果)。普通查询必须显式 `Select` 并为每一项提供 `As("别名")`；`Exists()` 子查询可以不选列。表名、来源别名和输出别名均须是合法标识符，输出别名不区分大小写且不能重复；无效表达式或来源未绑定时 `ToSql().sSql` 为空。
+
+同一个 SQL 作用域中，每个表别名只创建一次 `Source`，后续取列、关联和引用都复用该实例或其副本；只用相同字符串重新创建的来源并不等同。自连接要为每一侧创建不同别名。参数用 `Value` 绑定，不能把业务值拼进 SQL；带库名的 `Table<Row>(别名, 库名, 表名)` 与单表查询一样只访问当前连接所在实例。
+
+以下先对账户排序取前两行，封装为派生表后再关联订单；`stPageId` 是派生表中显式选出的列。`Row` 和 `Order` 是标有 `db` 的协议结构：
+
+```cpp
+using Q = OI::Db::SqlSelect;
+const auto stAccount = Q::Table<Row>("a");
+const auto stOrder = Q::Table<Order>("o");
+const auto stId = stAccount.Col(&Row::iId);
+const auto stOrderId = stOrder.Col(&Order::iAccountId);
+const auto stPageId = stId.As("account_id");
+const auto stPage = Q(stAccount).OrderBy(stId, true).Take(2).Select(stPageId).AsTable("page");
+const auto stSelectedId = stPage.Col(stPageId);
+const auto stSql = Q(stPage).LeftJoin(stOrder, stSelectedId == stOrderId)
+    .OrderBy(stSelectedId)
+    .MaxExecutionTime(2500)
+    .Select(stSelectedId.As("id"), stOrderId.As("order_account_id"))
+    .ToSql();
+```
+
+左连接无匹配时右侧列可能为 NULL，应映射到 `std::optional`。`Take` 后直接追加 `Join`、`Where`、排序、分组或 `Distinct` 会使查询无效；需要先分页再关联或筛选时，用 `Select(...).AsTable(...)` 结束当前查询块。派生表只能通过其已选出的 `Alias` 取列。`MaxExecutionTime` 在调用它的 SELECT 块输出 MySQL `MAX_EXECUTION_TIME` 优化器提示，组合派生表时应放在**最外层**；它依赖数据库支持和执行情况，不能保证硬超时，也不能替代应用的超时与取消策略。
+
+表达式支持比较、`&&` / `||`、`IsNull`、`CaseWhen`、`Coalesce`、`Concat`、`Length`、`Substr`、`UnixTimestamp`，以及 `JsonValid`、`JsonExtract`、`JsonUnquote`。例如先检查 JSON 合法和正文长度，再在 `CASE` 的真分支提取；JSON 路径也作为参数绑定：
+
+```cpp
+const auto stBody = stOrder.Col(&Order::sBody);
+const auto stGuard = Q::JsonValid(stBody) && (Q::Length(stBody) <= Q::Value(uint64_t{4096}));
+const auto stLabel = Q::CaseWhen(stGuard,
+    Q::JsonUnquote(Q::JsonExtract(stBody, "$.label")), Q::Value("invalid"));
+const auto stSafeSql = Q(stOrder).Select(stLabel.As("label")).ToSql();
+```
+
+这里长度判断保护提取操作，不能保证数据库不会先读取正文或限制传输字节；业务仍须控制正文大小。JSON 路径有效性及提取结果的类型、NULL 由数据库决定，映射时按实际结果选择可空字段。
+
+同一关联结果上的多个聚合可放在同一 `Select`：`Q::Count()`、`Q::CountDistinct(stId)`、`Q::CountIf(stOrderId.IsNull())`、`Q::Sum(Q::CaseWhen(...))`；分组使用 `GroupBy(表达式)`。例如：
+
+```cpp
+const auto stStats = Q(stAccount).LeftJoin(stOrder, stId == stOrderId)
+    .Select(Q::Count().As("rows"), Q::CountDistinct(stId).As("accounts"),
+        Q::CountIf(stOrderId.IsNull()).As("missing"));
+const auto stStatsSql = stStats.ToSql();
+```
+
+聚合遵循数据库的 NULL 与分组规则，映射类型应与实际结果相容；无匹配行的 `SUM` 可能为 NULL，可用 `Coalesce` 或可空输出处理。
+
+相关 `WHERE EXISTS` 用子查询的 `Exists()` 作为外层 `Where` 条件，子查询引用外层的原 `Source`，不能重建同名来源：
+
+```cpp
+const auto stExists = Q(stOrder).Where(stOrderId == stId).Exists();
+const auto stWithOrders = Q(stAccount).Where(stExists).Select(stId.As("id")).ToSql();
+```
+
+子查询只能引用其自身和实际包围它的来源；未绑定或同名但身份不同的引用会使 SQL 无效。当前接口不提供独立的 `WhereExists` 或 `NOT EXISTS` 入口。
+
+### 事务内锁定读取
+
+单表查询的 `ForUpdate()` 只能用于事务上下文，生成直接作用于基础表的 `SELECT ... FOR UPDATE`。例如在事务回调中依次等待锁定读取与后续写入：
+
+```cpp
+auto fnWork = [iId](OI::Db::Client stTx) -> OI::Coro::TaskResult<int32_t>
+{
+    OI::Db::Error stError;
+    std::vector<int64_t> vIds;
+    stError.ThrowIfFailed(co_await stTx.Set<Row>()
+        .Where(OI::Db::Cond(&Row::iId) == iId)
+        .ForUpdate().Select(&Row::iId).ToList(vIds, stError));
+    // 根据读取结果，在同一 stTx 上依次执行并检查需要的写入。
+    co_return OI_OK;
+};
+const int32_t iStatus = co_await stMysql.ExecuteTransaction(fnWork);
+if (iStatus != OI_OK)
+{
+    co_return iStatus;
+}
+```
+
+锁持续到事务提交或回滚，具体锁范围和等待由数据库的事务隔离级别、索引及执行计划决定。锁定读取可带直接的排序和 `Take`；分页后再筛选等会生成派生查询的组合被拒绝，避免只锁住派生结果而未锁住基础行。非事务上下文、计数、存在性、写入和关联等不适用此锁定查询；无效计划的 SQL 为空，执行返回 `OI_ERR_INVALID_ARGUMENT`。`SqlSelect` 本身不提供 `ForUpdate`。
+
 ### 按条件更新和删除
 
 批量条件写入必须显式调用 `Where`。带排序或分页的查询执行写入时返回 `OI_ERR_INVALID_ARGUMENT`，错误阶段为 `build_statement`。空 `In` 集合匹配零行，不会扩大写入范围。`ExecuteUpdate` 从提供的行值中读取所列成员，`ExecuteDelete` 删除匹配行；两者通过 `iAffected` 返回影响行数。
@@ -396,7 +478,7 @@ mysql -u 用户名 -p 目标库
 mysql> source module/mysql_script/dbsample.sql
 ```
 
-新增 PB 或 JSON 复杂列时，脚本为已有行填入可解码的空值。无变更时重复导出保留文件时间戳；生成器修复可在重新导出时刷新旧校验，不追加虚假版本，校验失败的手改脚本仍拒绝覆盖。新增列、索引或兼容的内嵌结构变化追加版本。内嵌 PB 按子类型和字段号检查，JSON 按子类型和实际持久化键检查，容器内的嵌套结构也检查。旧字段删除或类型变化会阻止导出，新增字段兼容；PB 成员只改名，或 JSON 成员改 C++ 名但保留原 JSON 别名，不影响兼容性。修改旧列、主键、已有索引或旧字段自增属性也会阻止导出；有意做不兼容变更时先备份数据，再由使用方手工删除该表 SQL 历史并重建数据库表。要保留旧值时，须先用旧版本解码，再迁移为新编码；单纯重建同型 SQL 列并回填原字节不能转换历史值。工具不执行 `DROP TABLE`。
+新增非空 PB 或 JSON 复杂列时，脚本为已有行填入可解码的空值；新增 `[nullable]` 列时已有行使用 NULL。已有非空列可放宽为可空，脚本生成列修改；可空列改回非空会阻止导出。无变更时重复导出保留文件时间戳；生成器修复可在重新导出时刷新旧校验，不追加虚假版本，校验失败的手改脚本仍拒绝覆盖。新增列、索引或兼容的内嵌结构变化追加版本。内嵌 PB 按子类型和字段号检查，JSON 按子类型和实际持久化键检查，容器内的嵌套结构也检查。旧字段删除或类型变化会阻止导出，新增字段兼容；PB 成员只改名，或 JSON 成员改 C++ 名但保留原 JSON 别名，不影响兼容性。除非空列放宽为可空外，修改旧列、主键、已有索引或旧字段自增属性也会阻止导出；有意做不兼容变更时先备份数据，再由使用方手工删除该表 SQL 历史并重建数据库表。要保留旧值时，须先用旧版本解码，再迁移为新编码；单纯重建同型 SQL 列并回填原字节不能转换历史值。工具不执行 `DROP TABLE`。
 
 已有历史若包含结构体却没有内嵌编码基线，先取上一次实际部署使用的协议文件，对对应 SQL 目录执行一次以下命令，再正常导出新协议。仓库自带的基线随代码提供，无需执行此步骤：
 
@@ -556,7 +638,9 @@ MySQL 普通 SQL 错误返回 `OI_ERR_DB`（-18），重复键 1062 返回 `OI_E
 - `ToDbMap()` 返回「列名 → 参数」，`FromDbMap(CellMap)` 按「列名 → 单元格」写回，只写 map 里有的列。查询结果的每行可通过 `Row::mCells` 取得 `CellMap`。
 - 整份结果用 `OI::Db::FromRows(stResult, vRows)`，任一行失败返回 `OI_ERR_DECODE`，`vRows` 不变。
 
-读回时不认识的列跳过；有 SQL NULL、重复列或某列解不开时整行返回 false，对象保持原值。
+读回时不认识的列跳过；标有 `[nullable]` 的字段遇 SQL NULL 重置为空，未标字段遇 NULL 失败。重复列或某列解不开时整行返回 false，对象保持原值。
+
+`[nullable]` 只能用于 `db` 结构的非主键字段，生成 `std::optional<T>`。整行插入、合并写和选中的更新字段按当前值写入：空值绑定 SQL NULL，有值按字段原类型编码；未选中的更新字段不写入。`[dbjson]` 可与之组合，空 optional 表示 SQL NULL，有值的空容器仍编码为 JSON 空容器。新增可空字段不改变未标记的旧字段；对已有字段加标记会改变 C++ 类型和 PB/JSON 缺值语义，读写端须协调升级，详见[模块和协议](module.md)。
 
 按成员指针取列：`OI::Db::ColumnOf(&Row::iId)` 返回列名，`[nodb]` 字段返回 `nullptr`。`OI::Db::Pick(stRow, stPicked, &Row::sName, &Row::dScore)` 按传入顺序给出 `sColumns`、`sMarks`、`sAssignments`（`` `a`=?,`b`=? ``）、`sConditions`（`` `a`=? AND `b`=? ``）和对应参数，手写 SQL 时用；成员不是数据库字段或重复时返回 `OI_ERR_INVALID_ARGUMENT`，输出不变。
 

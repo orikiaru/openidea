@@ -22,6 +22,8 @@ class TestDb
 	OI::Coro::TaskResult<int32_t> CheckQueryFixture(OI::Db::Client& stMysql, OI::Db::Client& stSmall, const std::shared_ptr<OI::Db::Driver>& pDriver, const std::string& sTable);
 	OI::Coro::TaskResult<int32_t> CheckQueryOperators(OI::Db::Client& stMysql, OI::Db::Client& stSmall, const std::string& sTable, const std::vector<OI::RpcData::DbSample>& vSeed);
 	OI::Coro::TaskResult<int32_t> CheckQueryMapping(OI::Db::Client& stMysql);
+	OI::Coro::TaskResult<int32_t> CheckNullable(OI::Db::Client& stMysql);
+	OI::Coro::TaskResult<int32_t> CheckSelectExpressions(OI::Db::Client& stMysql, const std::string& sTable, const std::string& sPeers);
 	OI::Coro::TaskResult<int32_t> CheckQueryFailures(OI::Db::Client& stMysql, const std::string& sTable, const std::vector<OI::RpcData::DbSample>& vSeed);
 	OI::Coro::TaskResult<int32_t> CheckQueryRelations(OI::Db::Client& stMysql, OI::Db::Client& stSmall, const std::string& sTable, const std::string& sPeers);
 	OI::Coro::TaskResult<int32_t> CheckJoinedFilters(OI::Db::Client& stMysql, const std::string& sTable, const std::string& sPeers);

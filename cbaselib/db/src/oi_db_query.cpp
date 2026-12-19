@@ -196,11 +196,17 @@ void QueryPlan::Offset(int32_t iCount)
 
 BoundSql QueryPlan::ReadSql(const std::string& sColumns, bool bOrdered) const
 {
-	if (!m_bValid)
+	// A lock on a derived table does not protect its underlying rows.
+	if (!m_bValid || (m_bForUpdate && (!bOrdered || !m_vPages.empty() || sColumns == "*")))
 	{
 		return {};
 	}
-	return ReadFrom(sColumns, {m_sQuotedTable, {}}, bOrdered);
+	auto stSql = ReadFrom(sColumns, {m_sQuotedTable, {}}, bOrdered);
+	if (m_bForUpdate && !stSql.sSql.empty())
+	{
+		stSql.sSql += " FOR UPDATE";
+	}
+	return stSql;
 }
 
 BoundSql QueryPlan::ReadFrom(const std::string& sColumns, BoundSql stSource, bool bOrdered) const
@@ -248,7 +254,7 @@ BoundSql QueryPlan::ReadFrom(const std::string& sColumns, BoundSql stSource, boo
 BoundSql QueryPlan::WriteSql(const Picked* pAssignments) const
 {
 	const auto& stStep = m_stStep;
-	if (!m_bValid || !m_vPages.empty() || stStep.stFilter.sSql.empty() || stStep.Paged() || !stStep.sOrder.empty())
+	if (!m_bValid || m_bForUpdate || !m_vPages.empty() || stStep.stFilter.sSql.empty() || stStep.Paged() || !stStep.sOrder.empty())
 	{
 		return {};
 	}

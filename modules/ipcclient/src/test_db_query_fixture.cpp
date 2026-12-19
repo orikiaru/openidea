@@ -216,6 +216,7 @@ OI::Coro::TaskResult<int32_t> TestDb::CheckQueryFixture(OI::Db::Client& stMysql,
 				iBad += co_await CheckQueryFailures(stMysql, sTable, vRead);
 				iBad += co_await CheckQueryRelations(stMysql, stSmall, sTable, sPeers);
 				iBad += co_await CheckJoinedFilters(stMysql, sTable, sPeers);
+				iBad += co_await CheckSelectExpressions(stMysql, sTable, sPeers);
 				iBad += co_await CheckGroupFilters(stMysql, sPeers);
 				iBad += co_await CheckSqlExport(stMysql, sTable);
 				iBad += co_await CheckExplicitTransaction(stMysql, stSmall, sTable);

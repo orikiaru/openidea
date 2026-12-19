@@ -83,6 +83,7 @@ class ClassMember:
         self.db_marked = False
         self.db_json = False
         self.db_key = False
+        self.nullable = False
         self.auto_increment = False
         self.db_type = None
     def GetName(self):
@@ -257,6 +258,9 @@ class SerializeData:
         db_names = set()
         for member in self.members:
             # 没标 json 的结构不能出现 json 标记。nodb 字段不再是数据库字段，不能再带 db / dbjson。
+            if member.nullable and (not self.has_db or member.no_db or member.db_key or member.auto_increment):
+                loginfo("nullable requires a non-key db column", self.name, member.name)
+                return False
             if member.auto_increment and not member.db_key:
                 loginfo("autoincrement requires dbkey", self.name, member.name)
                 return False
