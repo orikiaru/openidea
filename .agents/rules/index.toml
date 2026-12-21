@@ -44,6 +44,15 @@ paths = ["cbaselib/redis/**", "modules/redisserver/**", "modules/ipcclient/src/t
 content = ['\bCallRedis\b', 'OI::Redis::']
 
 [[route]]
+id = "database"
+doc = "docs/database.md"
+section = "构建与初始化、查询接口、协议索引与逐表 SQL、事务"
+example = "`modules/protoconfig/db.proto` 的 `DbNullableSample`；`modules/ipcclient/src/test_db_transaction.cpp` 的 `CheckExplicitTransaction`"
+keywords = ["数据库", "MySQL", "SQL", "事务", "可空列", "nullable", "db.proto", "OI::Db", "ExecuteTransaction", "BeginTransaction"]
+paths = ["cbaselib/db/**", "cbaselib/proto/proto_tool/mysql_script.py", "modules/protoconfig/db.proto", "modules/ipcclient/src/test_db*.cpp", "modules/ipcclient/inc/test_db*.h"]
+content = ['\bOI::(?:Db|Mysql)::', '\b(?:ExecuteTransaction|BeginTransaction)\s*\(']
+
+[[route]]
 id = "timer"
 doc = "docs/timer.md"
 section = ""

@@ -216,12 +216,11 @@ Container decoding first checks count against remaining bytes, then decodes entr
 
 See the [sequence diagrams](sequence-diagram/README.md). Generated `main` follows this order.
 
-1. `OI::Base::StartFramework(sConfigPath)` reads `deploy/config/<process>.toml` with `Config`, then calls `ThreadPool::Init`, `BaseTimerManager::Init` and `Poll::Init` in order. On a nonzero result `main` returns it directly. A configuration read failure is -2 and framework initialization failure is -1. Initialization failure prints a `framework init failed: ...` line to stderr with the config path and phase: `parse config`, `thread pool` (check `[ThreadPool] threadcount`), `timer manager` (check `[Timer]`), or `poll`.
-2. `OI::Log::Init`.
-3. Each component's `Init`, followed by `StartServer` for servers or `StartClient` for clients.
-4. `return OI::Base::RunFramework()` enters the main loop and returns the exit code after it exits.
+1. `OI::Base::StartFramework(defaultConfigPath, argc, argv)` reads configuration and initializes log output, the thread pool, timers and poll. It returns the actual failure status. Configuration parsing, thread pool, timer and poll failures report the config path, error code and stage to stderr (`parse config`, `thread pool`, `timer manager`, or `poll`). For thread pool and timer failures, check `[ThreadPool] threadcount` and `[Timer]` respectively.
+2. The `RunFramework(fnInit)` initialization callback calls `OI::Log::Init`, then the generated `ModuleComponents::Start`. Components declaring received protocols call generated `RegisterProtocols()` after initialization. Servers call `StartServer()` and generated clients call `Start()`. Handwritten direct clients can use `StartClient()`.
+3. A nonzero callback result stops and joins poll and is returned unchanged. An exception is logged, poll is stopped, and `OI_ERR_FAIL` is returned. Only success enters the main loop.
 
-If exiting after `StartFramework` succeeds but before entering `RunFramework`, first call `OI::Base::StopFramework()` to stop poll and avoid accessing destroyed objects during static destruction.
+When starting components manually, register protocols after initialization and before listening or connecting. If exiting after `StartFramework` succeeds but before entering `RunFramework`, call `StopFramework()` first. The no-argument `RunFramework()` is for callers that have completed initialization.
 
 `logd` does not call `OI::Log::Init` or connect to itself as a logging client. It calls `OI::Log::InitLocal` after `LogManager::Init` and writes its own logs directly to local files.
 

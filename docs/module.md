@@ -11,20 +11,23 @@
 | `json.proto` | JSON 样例，`Inner`、`JsonPlain`、`JsonDefault`、`JsonAll`。`Inner` 也给 `rpc.proto` 用。`JsonPlain` 写了 `[json]` 但不改名。`JsonDefault` 的字段不写标记，靠结构上的 `json` 默认参加 |
 | `rpc.proto` | 业务 RPC、枚举和错误码。每行是 `字段号 类型 名字;` |
 
-```
-module LogD {
-}
+下面是 [`module.proto`](../modules/protoconfig/module.proto) 的节选。框架提供的 `logd` 和 `registry` 不在业务模块列表中重复声明。
 
+```
 component IpcServer Server {
     rpc AllEcho;
     rpc Hold bind BindHold;
+    rpc PeerProbe;
     notify PeerNote;
+    rpc Empty;
 }
-component IpcPeer Client {
+component IpcUdp Server {
+    rpc UdpEcho;
+    notify UdpNote;
 }
 module IpcServer {
     component IpcServer;
-    component IpcPeer;
+    component IpcUdp;
 }
 ```
 

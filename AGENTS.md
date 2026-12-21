@@ -144,6 +144,7 @@ Redis 标准接口只提供单 key 接口，禁止隐式多 key 查询或自动�
 | RPC、RpcCall、RegisterRpcHandler、RouteManager、回包、调用号、CallAll、CallMany | `docs/coroutine.md` 的服务端和客户端 | `modules/protoconfig/module.proto` 的组件声明；`modules/ipcserver/src/ipcserver.cpp` 的 `HandleHold` |
 | 单向消息、Notify、NotifyAll、NotifyMany | `docs/cbaselib/notify.md` | `modules/protoconfig/module.proto` 的 `notify` 声明；`modules/ipcserver/src/ipcudp.cpp` 的 `HandleUdpNote`；按服务名见 `docs/registry.md` |
 | Redis、redisserver、RESP、CallRedis | `docs/cbaselib.md` 的 redis 段 | `modules/ipcclient/src/test_redis.cpp` 的 `Check` |
+| 数据库、MySQL、SQL、事务、可空列、nullable、db.proto、OI::Db、ExecuteTransaction、BeginTransaction | `docs/database.md` 的构建与初始化、查询接口、协议索引与逐表 SQL、事务 | `modules/protoconfig/db.proto` 的 `DbNullableSample`；`modules/ipcclient/src/test_db_transaction.cpp` 的 `CheckExplicitTransaction` |
 | 定时器、时间轮、AddTimer、BaseTimer | `docs/timer.md` | `Hold` 里的 `co_await OI::Coro::yield` |
 | 周期任务、Update、心跳、定时拉取、单例循环、OnSecondUpdate、OnTickUpdate | `docs/timer.md` 的单例更新段 | `cbaselib/proto/src/oi_registry_client.cpp` 的 `RegistryClient::OnSecondUpdate`；`modules/ipcclient/src/test_timer.cpp` 的 `OnTickUpdate` |
 | 协议、proto.xml、.proto、rpcdata、模块 | `docs/module.md` | `modules/protoconfig/rpc.proto` 的 `AllEcho`、`Hold` |

@@ -11,20 +11,23 @@ Generator inputs are in `modules/protoconfig`. Protocols and modules are `.proto
 | `json.proto` | JSON examples `Inner`, `JsonPlain`, `JsonDefault`, and `JsonAll`. `Inner` is also used by `rpc.proto`. `JsonPlain` uses `[json]` without renaming. `JsonDefault` fields have no markers and participate by default because the structure has `json` |
 | `rpc.proto` | Business RPCs, enums, and error codes. Each line is `field-number type name;` |
 
-```
-module LogD {
-}
+The following is an excerpt from [`module.proto`](../modules/protoconfig/module.proto). The framework provides `logd` and `registry`. Do not declare them again in the application module list.
 
+```
 component IpcServer Server {
     rpc AllEcho;
     rpc Hold bind BindHold;
+    rpc PeerProbe;
     notify PeerNote;
+    rpc Empty;
 }
-component IpcPeer Client {
+component IpcUdp Server {
+    rpc UdpEcho;
+    notify UdpNote;
 }
 module IpcServer {
     component IpcServer;
-    component IpcPeer;
+    component IpcUdp;
 }
 ```
 

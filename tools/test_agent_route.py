@@ -98,6 +98,16 @@ class UserPromptTests(HookTestBase):
     def test_plain_prompt_silent(self):
         self.assert_silent(self.prompt('继续'))
 
+    def test_database_prompts(self):
+        for sPrompt in ('做一个 MySQL 事务，失败要回滚', '帮我给用户表新增一个可空列',
+                        '检查 mysql 连接池', '事务失败怎么处理', '使用 ExecuteTransaction'):
+            with self.subTest(prompt=sPrompt):
+                self.assertIn('docs/database.md', self.assert_context(self.prompt(sPrompt)))
+        sContext = self.assert_context(self.prompt('改 modules/protoconfig/db.proto'))
+        self.assertIn('docs/module.md', sContext)
+        self.assertIn('docs/database.md', sContext)
+        self.assertNotIn('docs/database.md', self.assert_context(self.prompt('请给我加一个 Redis 缓存')))
+
     def test_review_rules_match_requested_contract(self):
         for sPrompt, vDocs in (
             ('提交前自审', ['docs/review.md']),
@@ -124,6 +134,23 @@ class UserPromptTests(HookTestBase):
 
 
 class EditGateTests(HookTestBase):
+    def test_database_schema_and_client(self):
+        sSchema = 'modules/protoconfig/db.proto'
+        sReason = self.assert_deny(self.edit(sSchema))
+        self.assertIn('docs/module.md', sReason)
+        self.assertIn('docs/database.md', sReason)
+        self.assert_silent(self.read('docs/module.md'))
+        self.assertIn('docs/database.md', self.assert_deny(self.edit(sSchema)))
+        vEdits = [(sSchema, 'x'), ('cbaselib/db/src/oi_db.cpp', 'x'),
+                  (IPCSERVER, 'OI::Db::Client stClient;'), (IPCSERVER, 'stClient.BeginTransaction(stTx, stError);')]
+        for sPath, sCode in vEdits:
+            with self.subTest(path=sPath, code=sCode):
+                self.assertIn('docs/database.md', self.assert_deny(self.edit(sPath, sCode)))
+        self.assert_silent(self.read('docs/database.md'))
+        for sPath, sCode in vEdits:
+            with self.subTest(path=sPath, code=sCode):
+                self.assert_silent(self.edit(sPath, sCode))
+
     def test_content_rule_until_doc_read(self):
         sReason = self.assert_deny(self.edit(IPCSERVER, 'co_await Foo();'))
         self.assertIn('docs/coroutine.md', sReason)

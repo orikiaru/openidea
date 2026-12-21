@@ -2,7 +2,7 @@
 
 外部工程 include [`framework.cmake`](../../framework.cmake#L1)。它编三方库和 `cbaselib`，并生成 net 的内部工作协议。进程模块不在这里。
 
-协议和进程仍走自己的 xml，见 [模块和协议](../module.md)。
+业务自备模块和协议 `.proto` 输入，并在自己的 CMake 中调用协议生成器、接入生成的模块清单。仓库根目录的 [`CMakeLists.txt`](../../CMakeLists.txt) 是示例，详见 [模块和协议](../module.md)。
 
 ## 接口
 

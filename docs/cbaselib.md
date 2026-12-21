@@ -215,14 +215,13 @@ PB 每个字段只有一条 `uint32 index + uint32 bytesize + payload`，整数�
 
 ## 进程里谁先起来
 
-时序在 [时序图](sequence-diagram/README.md)。生成出来的 `main` 按这个顺序：
+时序在 [时序图](sequence-diagram/README.md)。生成的 `main` 按以下顺序启动。
 
-1. `OI::Base::StartFramework(配置路径)`：`Config` 读 `deploy/config/<进程名>.toml`，再依次 `ThreadPool::Init`、`BaseTimerManager::Init`、`Poll::Init`。返回非 0 时 `main` 直接把它返回，配置读不了是 -2，框架初始化失败是 -1。初始化失败会在 stderr 按阶段打一行 `framework init failed: ...`，带出配置路径并指明是哪一步：`parse config`、`thread pool`（提示看 `[ThreadPool] threadcount`）、`timer manager`（提示看 `[Timer]`）、`poll`
-2. `OI::Log::Init`
-3. 各组件 `Init`，服务端再 `StartServer`，客户端再 `StartClient`
-4. `return OI::Base::RunFramework()`：进入主循环，退出后返回退出码
+1. `OI::Base::StartFramework(默认配置路径, argc, argv)` 读取配置并初始化日志输出、线程池、定时器和 poll。初始化失败时返回对应的错误码。配置解析、线程池、定时器和 poll 失败会向 stderr 输出配置路径、错误码及阶段（`parse config`、`thread pool`、`timer manager`、`poll`），线程池和定时器阶段可分别检查 `[ThreadPool] threadcount` 和 `[Timer]`。
+2. `RunFramework(fnInit)` 的初始化回调先调用 `OI::Log::Init`，再调用生成的 `ModuleComponents::Start`。声明接收协议的组件初始化后调用生成的 `RegisterProtocols()`，服务端调用 `StartServer()`，生成的客户端调用 `Start()`。手写直连可用 `StartClient()`。
+3. 回调返回非零时停止并等待 poll，返回原错误码。抛异常时记录原因，停止 poll 并返回 `OI_ERR_FAIL`。成功才进入主循环。
 
-`StartFramework` 成功后、进入 `RunFramework` 前提前退出时，先调用 `OI::Base::StopFramework()` 停止 poll，避免静态析构时访问已析构对象。
+手动启动时也应在初始化后、监听或连接前登记协议。`StartFramework` 成功后若在进入 `RunFramework` 前提前退出，先调用 `StopFramework()`。无参数 `RunFramework()` 用于已完成初始化的调用方。
 
 `logd` 不调 `OI::Log::Init`，不作为日志客户端连自己。它在 `LogManager::Init` 之后调 `OI::Log::InitLocal`，自己的日志直接进本地文件。
 
