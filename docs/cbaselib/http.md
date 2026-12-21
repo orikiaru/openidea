@@ -55,6 +55,32 @@ if (stResponse.iCode != OI_OK)
 
 当前正文默认整体缓冲。HTTP 使用独立接收额度，不跟随普通 TCP/RPC 的收包默认值（64 MiB + 8）或组件配置：客户端保留 `kMaxHeader + kMaxBody`（64 KiB + 8 MiB），服务端也保留自己的头部/正文限制；普通缓冲正文上限仍为 8 MiB。此额度不是预分配大小或精确 RSS 上限；流式正文另见下节接口。
 
+## Unix Domain Socket
+
+使用以下工厂方法创建绑定到 Unix Domain Socket 的 `Client`：
+
+```cpp
+static OI::Http::Client Unix(const std::string& sSocketPath,
+                             const std::string& sHost = "localhost",
+                             int32_t iTimeoutMilliseconds = 5000,
+                             bool bReuse = true);
+```
+
+Linux 使用非阻塞 `AF_UNIX` / `SOCK_STREAM`，可直接等待现有客户端请求：
+
+```cpp
+::OI::Http::Client stClient = ::OI::Http::Client::Unix("/run/myservice/http.sock", "localhost", 5000, true);
+::OI::Http::Response stResponse = co_await stClient.Get("/health");
+if (stResponse.iCode != OI_OK)
+{
+    co_return stResponse.iCode;
+}
+```
+
+`sSocketPath` 必须是受控的绝对路径且不能以 `/` 结尾，拒绝 `.`、`..` 路径段、NUL 和超出平台套接字地址长度的路径。`sHost` 用于 HTTP Host，与套接字路径分离；不做 DNS 解析，也不支持 TLS。超时或断开后不自动重发。启用连接复用时按 Host 和套接字路径隔离连接。非 Linux 平台发起请求返回 `OI_ERR_INVALID_ARGUMENT`，错误信息明确说明不支持。
+
+路径校验不能保证路径指向可信服务：部署方应控制套接字所在目录及其父目录的所有权和写权限，防止不可信用户替换套接字或路径组件。符号链接及其目标也属于信任边界；不要把可被不可信用户修改的符号链接或目录作为受控路径，路径检查本身不保证防止符号链接替换或竞争。
+
 ## HTTPS
 
 使用 TLS 构造重载启用 HTTPS，始终校验证书链和请求主机名或 IP。空 CA 文件在 Linux 使用 OpenSSL 默认信任路径，在 Windows 使用系统证书存储；也可以指定可信 CA 文件：

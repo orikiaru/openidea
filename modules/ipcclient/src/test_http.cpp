@@ -191,6 +191,44 @@ OI::Coro::TaskResult<int> TestHttp::CheckHttpRelease(int32_t iHttpPort)
 OI::Coro::TaskResult<int> TestHttp::Run(int32_t iHttpPort)
 {
 	int iBad = 0;
+	using Client = OI::Http::Client;
+#if defined(__linux__)
+	std::string sSocket;
+	TryGetConfig("Regression.http_socket", sSocket);
+	const std::vector<std::string> vInvalid{"", "relative", "/tmp/../socket", "/./socket", "/" + std::string(110, 'x'), sSocket + '\0' + "x"};
+	for (const auto& sInvalid : vInvalid)
+	{
+		const auto stInvalid = co_await Client::Unix(sInvalid).Get("/");
+		if (stInvalid.iCode != OI_ERR_INVALID_ARGUMENT)
+		{
+			++iBad;
+		}
+	}
+	auto stLocal = Client::Unix(sSocket, "unit.invalid", 1000);
+	const std::string sBody("a\0b", 3);
+	const auto stFirst = co_await stLocal.Post("/echo", sBody, "application/octet-stream");
+	const auto stMissing = co_await Client::Unix(sSocket + ".missing", "unit.invalid").Get("/id");
+	const auto stSecond = co_await stLocal.Get("/id");
+	if (stFirst.iCode != OI_OK || stFirst.iStatus != 201 || stFirst.sBody != sBody || stMissing.iCode != OI_ERR_CONNECT ||
+	    stSecond.iCode != OI_OK || stSecond.sBody != "reused")
+	{
+		++iBad;
+	}
+	const auto stDrop = co_await stLocal.Post("/drop", "once", "text/plain");
+	const auto stSlow = co_await Client::Unix(sSocket, "unit.invalid", 250).Post("/slow", "once", "text/plain");
+	const auto stAfter = co_await stLocal.Get("/id");
+	if (stDrop.iCode != OI_ERR_CONNECT || stSlow.iCode != OI_ERR_TIMEOUT || stAfter.iCode != OI_OK || stAfter.sBody != "fresh")
+	{
+		++iBad;
+	}
+#else
+	const auto stUnsupported = co_await Client::Unix("/test.sock").Get("/");
+	if (stUnsupported.iCode != OI_ERR_INVALID_ARGUMENT || stUnsupported.sError.find("unsupported") == std::string::npos)
+	{
+		++iBad;
+	}
+#endif
+	LOG_TRACE("hold http unix bad=%d", iBad);
 	iBad += co_await CheckHttpFraming(iHttpPort);
 	iBad += co_await CheckHttpNoReuse(iHttpPort);
 	iBad += co_await CheckHttpRelease(iHttpPort);

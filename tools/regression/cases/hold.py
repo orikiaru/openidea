@@ -1,5 +1,9 @@
 """hold 组：TestHold 场景、阻塞、定时器和时间平移。"""
 import re
+import sys
+import tempfile
+from contextlib import ExitStack
+from http.server import BaseHTTPRequestHandler
 import socket
 import socketserver
 import subprocess
@@ -148,18 +152,67 @@ def configure_hold_client(text):
     return text
 
 
+class UnixHttpHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def do_POST(self):
+        self.connection.settimeout(3)
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.posts.append((self.path, self.headers.get("Host"), body))
+        if self.path == "/echo":
+            self.echoed = True
+            self.reply(201, body)
+        else:
+            self.close_connection = True
+            if self.path == "/slow":
+                self.connection.recv(1)  # wait for the client to abandon the request
+
+    def do_GET(self):
+        self.reply(200, b"reused" if getattr(self, "echoed", False) else b"fresh")
+
+    def reply(self, status, body):
+        self.send_response_only(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class HoldHttpFixture(socketserver.ThreadingTCPServer):
+    def server_close(self):
+        with self.resources:
+            super().server_close()
+
+    def start_unix(self):
+        directory = self.resources.enter_context(tempfile.TemporaryDirectory(dir="/tmp"))
+        self.unix = self.resources.enter_context(socketserver.ThreadingUnixStreamServer(directory + "/http.sock", UnixHttpHandler))
+        self.unix.daemon_threads = True
+        self.unix.posts = []
+        thread = threading.Thread(target=self.unix.serve_forever, kwargs={"poll_interval": 0.05})
+        thread.start()
+        self.resources.callback(thread.join)
+        self.resources.callback(self.unix.shutdown)
+
+    def __init__(self):
+        self.resources = ExitStack()
+        super().__init__(("127.0.0.1", 0), RawHttpRegression)
+
+
 def prepare_hold_environment(ctx):
-    http_fixture = socketserver.ThreadingTCPServer(("127.0.0.1", 0), RawHttpRegression)
+    http_fixture = HoldHttpFixture()
     http_fixture.connection_lock = threading.Lock()
     http_fixture.connection_id = 0
     http_fixture.daemon_threads = True
     http_thread = threading.Thread(target=http_fixture.serve_forever, kwargs={"poll_interval": 0.05})
     http_thread.start()
     ctx.http_fixture, ctx.http_thread = http_fixture, http_thread
+    if sys.platform.startswith("linux"):
+        http_fixture.start_unix()
     for name in ("ipcclient", "ipcserver"):
         with (ctx.cfg / (name + ".toml")).open("a", encoding="utf-8") as config:
             config.write("\n[Regression]\nencoding_failure = true\nregistry_checks = true\nhttp_port = %d\n" % http_fixture.server_address[1])
             if name == "ipcclient":
+                if sys.platform.startswith("linux"):
+                    config.write('http_socket = "%s"\n' % http_fixture.unix.server_address)
                 config.write('registry_fault_path = "%s"\n' % (ctx.root / "registry-fault").as_posix())
 
 
@@ -370,6 +423,13 @@ class HoldCase(Case):
             assert re.search(r"hold direct backpressure queued=-?\d+ direct=-?\d+ pinned=-?\d+ closed=-?\d+ bad=0", text)
             assert re.search(r"hold client malformed response sid=[1-9]\d* bad=0", text)
             assert "hold http framing bad=0" in text
+            assert "hold http unix bad=0" in text
+            if sys.platform.startswith("linux"):
+                assert ctx.http_fixture.unix.posts == [
+                    ("/echo", "unit.invalid", b"a\0b"),
+                    ("/drop", "unit.invalid", b"once"),
+                    ("/slow", "unit.invalid", b"once"),
+                ], ctx.http_fixture.unix.posts
             assert "hold rpc standardized reply bad=0" in text
             assert "hold rpc late overlap barrier=0/804 pending=1 follow=0/803 bad=0" in text
             assert "hold reverse trigger ret=0 mark=-2147483598 served=1 bad=0" in text

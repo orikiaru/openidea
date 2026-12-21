@@ -21,6 +21,10 @@
 #include <span>
 #include <stdexcept>
 #include <utility>
+#if defined(__linux__)
+#include <sys/socket.h>
+#include <sys/un.h>
+#endif
 
 namespace OI
 {
@@ -294,6 +298,7 @@ struct Origin
 	std::string sHost;
 	int32_t iPort = 0;
 	bool bHttps = false;
+	std::string sUnixPath;
 	auto operator<=>(const Origin&) const = default;
 };
 
@@ -1127,6 +1132,29 @@ void HttpSessionManager::Pump(const Origin& stOrigin, Pool& stPool)
 			CloseSession(stPool.vIdle.front()->GetSessionID());
 		}
 		stPool.vActive.insert(pCall);
+#if defined(__linux__)
+		if (!stOrigin.sUnixPath.empty())
+		{
+			sockaddr_un stAddress{};
+			stAddress.sun_family = AF_UNIX;
+			std::copy(stOrigin.sUnixPath.begin(), stOrigin.sUnixPath.end(), stAddress.sun_path);
+			const auto iSocket = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+			if (iSocket == INVALID_SOCKET_ID)
+			{
+				Finish(pCall, OI_ERR_CONNECT, "Unix socket creation failed");
+				continue;
+			}
+			// Linux pathname stream connects complete synchronously or fail (including EAGAIN on a full backlog).
+			if (NetOs_Connect(iSocket, reinterpret_cast<const sockaddr*>(&stAddress), sizeof(stAddress)) != 0)
+			{
+				NetOs_Close(iSocket);
+				Finish(pCall, OI_ERR_CONNECT, "Unix socket connect failed");
+				continue;
+			}
+			Connected(pCall, iSocket);
+			continue;
+		}
+#endif
 		Net::NetAddr::ResolveAll(stOrigin.sHost, std::to_string(stOrigin.iPort), &Resolved, new Pending(pCall));
 	}
 	stPool.bPumping = false;
@@ -1627,10 +1655,36 @@ Call Client::Send(const Request& stRequest)
 	return Build(stRequest, stRequest.sPath);
 }
 
+Client Client::Unix(const std::string& sSocketPath, const std::string& sHost, int32_t iTimeoutMilliseconds, bool bReuse)
+{
+	Client stClient(sHost, 80, iTimeoutMilliseconds, bReuse);
+	stClient.m_stUnixPath = sSocketPath;
+	return stClient;
+}
+
 Call Client::Build(const Request& stRequest, std::string_view sPath) const
 {
 	auto pRequest = std::make_shared<Call::Request>();
-	pRequest->stOrigin = {m_sHost, m_iPort, m_bHttps};
+	pRequest->stOrigin = {m_sHost, m_iPort, m_bHttps, {}};
+	if (m_stUnixPath)
+	{
+#if defined(__linux__)
+		const auto& sSocket = *m_stUnixPath;
+		if (!sSocket.starts_with('/') || sSocket.ends_with('/') || sSocket.size() >= sizeof(sockaddr_un::sun_path) ||
+		    sSocket.find('\0') != std::string::npos || sSocket.find("/../") != std::string::npos || sSocket.find("/./") != std::string::npos ||
+		    sSocket.ends_with("/..") || sSocket.ends_with("/."))
+		{
+			pRequest->iCode = OI_ERR_INVALID_ARGUMENT;
+			pRequest->sError = "invalid Unix socket path";
+			return Call(pRequest);
+		}
+		pRequest->stOrigin.sUnixPath = sSocket;
+#else
+		pRequest->iCode = OI_ERR_INVALID_ARGUMENT;
+		pRequest->sError = "Unix socket transport unsupported on this platform";
+		return Call(pRequest);
+#endif
+	}
 	Net::Ipv6Addr stIpv6;
 	if (stIpv6.Init(m_sHost, 0))
 	{

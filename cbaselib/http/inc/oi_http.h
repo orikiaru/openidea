@@ -3,6 +3,7 @@
 #include <cstdint>
 #include "oi_http_message.h"
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -56,11 +57,14 @@ class Client
 	std::string m_sHost;
 	int32_t m_iPort;
 	ClientOptions m_stOptions;
+	std::optional<std::string> m_stUnixPath;
 	bool m_bHttps;
 	bool m_bReuse;
 	Call Build(const Request& stRequest, std::string_view sPath) const;
 
   public:
+	// Linux filesystem socket. Only use trusted paths. Host is the HTTP authority, never a dial target.
+	static Client Unix(const std::string& sSocketPath, const std::string& sHost = "localhost", int32_t iTimeoutMilliseconds = 5000, bool bReuse = true);
 	static Call GetUrl(std::string_view sUrl, const ClientOptions& stOptions = {});
 	static Call DeleteUrl(std::string_view sUrl, const ClientOptions& stOptions = {});
 	static Call PostUrl(std::string_view sUrl, const std::string& sBody, const std::string& sContentType, const ClientOptions& stOptions = {});
