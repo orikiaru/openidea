@@ -48,6 +48,40 @@ def check_mysql_migrations(client, env, directory):
     sql("ALTER TABLE nulltest MODIFY sLabel LONGBLOB NOT NULL")
     sql(migration, error="nulltest: column sLabel differs from protocol")
     print("mysql nullable migration PASS: widen, add, replay, drift")
+
+    # Widening with MODIFY must not silently change equality or remove custom attributes.
+    strict = """rpcdata NullCase db {
+        0 [dbkey] uint32_t iId;
+        1 [dbtype VARCHAR 24] string sName;
+        2 [dbjson] vector<int32_t> vJson;
+        3 vector<int32_t> vBlob;
+    }"""
+    sql(export(strict, "nullcase"))
+    sql("INSERT INTO nullcase(iId,sName) VALUES(1,'ABC')")
+    sql("ALTER TABLE nullcase DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci")
+    relaxed = strict.replace("1 [dbtype", "1 [nullable] [dbtype").replace("2 [dbjson]", "2 [nullable, dbjson]")
+    relaxed = relaxed.replace("3 vector", "3 [nullable] vector").replace("}", "4 [nullable] int32_t iExtra; }")
+    migration = export(relaxed, "nullcase")
+    for attributes, reason in (
+            ("COLLATE utf8mb4_bin NOT NULL", "custom collation utf8mb4_bin"),
+            ("NOT NULL DEFAULT 'unlisted'", "custom default"),
+            ("NOT NULL COMMENT 'exact'", "custom comment")):
+        sql("ALTER TABLE nullcase MODIFY sName VARCHAR(24) " + attributes)
+        before = sql("SHOW CREATE TABLE nullcase")
+        sql(migration, error="nullcase: column sName has " + reason)
+        equal(sql("SHOW CREATE TABLE nullcase"), before)
+        equal(sql("SELECT HEX(sName) FROM nullcase"), "414243")
+        if "COLLATE" in attributes:
+            equal(sql("SELECT COUNT(*) FROM nullcase WHERE sName='abc'"), "0")
+    sql("ALTER TABLE nullcase MODIFY sName VARCHAR(24) NOT NULL")
+    sql(migration)
+    sql(migration)
+    equal(sql("SELECT HEX(sName),vJson,HEX(vBlob),iExtra IS NULL FROM nullcase"),
+          "414243\t[]\t000000000400000000000000\t1")
+    sql("INSERT INTO nullcase(iId) VALUES(2)")
+    equal(sql("SELECT sName IS NULL,vJson IS NULL,vBlob IS NULL FROM nullcase WHERE iId=2"), "1\t1\t1")
+    print("mysql nullable attributes PASS: collation, default, comment, atomic refusal, generated defaults and replay")
+
     original = """rpcdata Player db {
         0 [db zone, dbkey] uint32_t iZone;
         1 [db role, dbkey, autoincrement] uint64_t iRole;

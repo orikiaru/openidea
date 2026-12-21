@@ -93,8 +93,8 @@ class SqlSelect
 	struct Item
 	{
 		Part stValue;
-		std::string sName;
-		std::type_index stType;
+		// Copies share this projection's identity. Reusing the spelling does not.
+		std::shared_ptr<const std::string> pName;
 	};
 
   public:
@@ -106,7 +106,7 @@ class SqlSelect
 		friend class Source;
 		Item m_stItem;
 		Alias(Part stValue, std::string sName)
-		    : m_stItem{std::move(stValue), std::move(sName), typeid(T)}
+		    : m_stItem{std::move(stValue), std::make_shared<const std::string>(std::move(sName))}
 		{
 		}
 	};
@@ -133,9 +133,9 @@ class SqlSelect
 		{
 			for (const auto& stColumn : m_vColumns)
 			{
-				if (stColumn.sName == stAlias.m_stItem.sName && stColumn.stType == typeid(T))
+				if (stColumn.pName && stColumn.pName == stAlias.m_stItem.pName)
 				{
-					return Expr<T>(Reference(stColumn.sName.c_str()));
+					return Expr<T>(Reference(stColumn.pName->c_str()));
 				}
 			}
 			return Expr<T>(Part{});

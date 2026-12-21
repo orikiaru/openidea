@@ -220,13 +220,13 @@ SqlSelect::Part SqlSelect::Build(bool bExists) const
 	for (size_t iIndex = 0; iIndex < m_vItems.size(); ++iIndex)
 	{
 		const auto& stItem = m_vItems[iIndex];
-		if (!ValidTableName(stItem.sName) || stItem.stValue.stSql.sSql.empty())
+		if (!stItem.pName || !ValidTableName(*stItem.pName) || stItem.stValue.stSql.sSql.empty())
 		{
 			return {};
 		}
 		for (size_t iPrior = 0; iPrior < iIndex; ++iPrior)
 		{
-			if (SameAlias(m_vItems[iPrior].sName, stItem.sName))
+			if (SameAlias(*m_vItems[iPrior].pName, *stItem.pName))
 			{
 				return {};
 			}
@@ -236,7 +236,7 @@ SqlSelect::Part SqlSelect::Build(bool bExists) const
 			sSql += ",";
 		}
 		stBlock.Append(stItem.stValue);
-		sSql += " AS " + QuoteName(stItem.sName);
+		sSql += " AS " + QuoteName(*stItem.pName);
 	}
 	sSql += " FROM ";
 	stBlock.Append(m_stFrom);

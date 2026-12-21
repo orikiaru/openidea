@@ -35,6 +35,9 @@ class MysqlExportTest(unittest.TestCase):
             script = root / "sql/player.sql"
             saved = script.read_bytes()
             self.assertIn(b"MODIFY COLUMN `iScore` INT NULL", saved)
+            for guard in (b"custom collation", b"custom comment", b"custom default"):
+                self.assertLess(saved.index(guard), saved.index(b"INSERT INTO _oi_migration_guard"))
+            self.assertIn(b"c.COLUMN_NAME = 'iScore' AND c.IS_NULLABLE = 'NO'", saved)
             self.assertEqual(generate(root, relaxed).returncode, 0)
             for invalid in (strict, relaxed.replace("dbkey", "dbkey, nullable"),
                             relaxed.replace("[nullable]", "[nullable, nodb]"),

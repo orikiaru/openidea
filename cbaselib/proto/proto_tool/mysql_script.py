@@ -7,7 +7,8 @@ from pathlib import Path
 import tempfile
 
 from proto_parse import ParseType, TypeNames
-from serialize_data_parse import DbIndexDefinition, DbColumnDefault, DbTypeBase, DB_COLUMN_NAME, DB_TEXT_TYPES, SerializeDataType
+from serialize_data_parse import (DbIndexDefinition, DbColumnDefault, DbColumnDefaultHex, DbTypeBase,
+                                  DB_COLUMN_NAME, DB_TEXT_TYPES, SerializeDataType)
 
 
 HISTORY = "-- oi-mysql-history-v1 "
@@ -115,6 +116,24 @@ def column_definition(col):
     return prefix + " NOT NULL" + (" AUTO_INCREMENT" if col["auto"] else "") + DbColumnDefault(col["type"], col["json"])
 
 
+def check_nullable_change(table, col):
+    # MODIFY replaces all column attributes. Check only old columns we will actually rewrite.
+    custom_default = "c.COLUMN_DEFAULT IS NOT NULL"
+    literal = DbColumnDefaultHex(col["type"], col["json"])
+    if literal:
+        custom_default += (" AND NOT (c.EXTRA = 'DEFAULT_GENERATED' AND BINARY LOWER(c.COLUMN_DEFAULT) = '%s')"
+                           % literal.lower())
+    return [
+        "SET @oi_error = COALESCE(@oi_error, (SELECT CONCAT('column ', c.COLUMN_NAME, CASE",
+        "    WHEN c.COLLATION_NAME <> t.TABLE_COLLATION THEN CONCAT(' has custom collation ', c.COLLATION_NAME)",
+        "    WHEN OCTET_LENGTH(c.COLUMN_COMMENT) > 0 THEN ' has custom comment'",
+        "    WHEN %s THEN ' has custom default' END)" % custom_default,
+        "    FROM information_schema.COLUMNS c JOIN information_schema.TABLES t USING (TABLE_SCHEMA, TABLE_NAME)",
+        "    WHERE c.TABLE_SCHEMA = DATABASE() AND c.TABLE_NAME = '%s' AND c.COLUMN_NAME = '%s'"
+        " AND c.IS_NULLABLE = 'NO'));" % (table, col["name"]),
+    ]
+
+
 def render_sql(table, history):
     schema = history[-1]
     columns = schema["columns"]
@@ -162,6 +181,8 @@ def render_sql(table, history):
             "SET @oi_error = COALESCE(@oi_error, (SELECT CONCAT('expected utf8mb4 table default, found ', TABLE_COLLATION)",
             "    FROM information_schema.TABLES WHERE %s AND SUBSTRING_INDEX(TABLE_COLLATION, '_', 1) <> 'utf8mb4' LIMIT 1));" % actual,
         ]
+    for name in widen:
+        lines.extend(check_nullable_change(table, current[name]))
     has_pk = "EXISTS (SELECT 1 FROM information_schema.STATISTICS WHERE %s AND INDEX_NAME = 'PRIMARY')" % actual
     pk_changed = has_pk
     if primary:

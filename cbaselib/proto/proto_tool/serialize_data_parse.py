@@ -40,15 +40,19 @@ def DbIndexDefinition(name, index):
     return "%s `%s` (%s)" % (kind, name, columns)
 
 
-def DbColumnDefault(type_name, as_json):
+def DbColumnDefaultHex(type_name, as_json):
     # Old rows need a decodable empty value when ALTER adds a complex field.
     if as_json:
-        return " DEFAULT (0x5B5D)" if type_name.startswith("std::vector<") else " DEFAULT (0x7B7D)"
+        return "0x5B5D" if type_name.startswith("std::vector<") else "0x7B7D"
     if type_name.startswith(("std::vector<", "std::map<")):
-        return " DEFAULT (0x000000000400000000000000)"
+        return "0x000000000400000000000000"
     if type_name not in DB_SCALAR_SQL and type_name not in ("Bytes", "std::string"):
-        return " DEFAULT (0x0000000000000000)"
+        return "0x0000000000000000"
     return ""
+
+def DbColumnDefault(type_name, as_json):
+    literal = DbColumnDefaultHex(type_name, as_json)
+    return " DEFAULT (%s)" % literal if literal else ""
 
 def ParseBoolAttr(text):
     if text is None or text == "":

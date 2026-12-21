@@ -89,13 +89,13 @@ if (stResponse.iCode != OI_OK)
 ::OI::Http::Client stClient(sHost, iPort, ::OI::Http::TlsOptions{sCaFile}, 5000, true);
 ```
 
-请求超时覆盖建连、握手和响应；验证、握手及连接失败应检查返回的错误码和错误信息。TLS 传输由可独立复用的 `OI::Net::TlsSession` 提供，网络回调与 TLS 写入在 poll 线程执行；其他协议需要 TLS 时可链接单线程 `tls_static` 或多线程 `tls_m_static`。服务端不提供 TLS，可由反向代理终止 TLS。构建依赖 OpenSSL 开发文件：Linux 要求 3.0 或更高，Windows 要求 3.2 或更高以支持系统 ROOT 证书存储。Windows 配置 CMake 时可用 `OPENSSL_ROOT_DIR` 指定 OpenSSL 安装目录。动态链接部署时须提供匹配的 OpenSSL 运行库，静态链接无需单独分发 OpenSSL DLL；使用私有 CA 时将 CA 证书文件部署到客户端可读取的位置，并通过 `ca_file` 或 `TlsOptions` 指定，证书轮换由部署方管理。
+请求超时从入队开始计算，覆盖排队、建连、首次握手和响应；验证、握手及连接失败应检查返回的错误码和错误信息。TLS 传输由可独立复用的 `OI::Net::TlsSession` 提供，网络回调与 TLS 写入在 poll 线程执行；其他协议需要 TLS 时可链接单线程 `tls_static` 或多线程 `tls_m_static`。服务端不提供 TLS，可由反向代理终止 TLS。构建依赖 OpenSSL 开发文件：Linux 要求 3.0 或更高，Windows 要求 3.2 或更高以支持系统 ROOT 证书存储。Windows 配置 CMake 时可用 `OPENSSL_ROOT_DIR` 指定 OpenSSL 安装目录。动态链接部署时须提供匹配的 OpenSSL 运行库，静态链接无需单独分发 OpenSSL DLL；使用私有 CA 时将 CA 证书文件部署到客户端可读取的位置，并通过 `ca_file` 或 `TlsOptions` 指定，证书轮换由部署方管理。
 
 ## URL 单次请求
 
 可以直接用 `Client::GetUrl(url[, options])`、`Client::DeleteUrl(url[, options])`、`Client::PostUrl(url, body, contentType[, options])` 或 `Client::SendUrl(url, request[, options])` 发起单次请求。`ClientOptions` 的 `iTimeoutMilliseconds` 控制请求超时，`sCaFile` 指定 HTTPS 的可信 CA 文件；结果仍先检查 `iCode`，再读取响应。`SendUrl` 使用 URL 中的路径和查询，`Request::sPath` 不覆盖 URL 路径。
 
-绑定客户端和 URL 请求共用进程级 HTTP 会话管理器，并发请求使用独立会话；HTTP、HTTPS 及不同 CA 配置不混用连接；限额按 scheme、规范化 host 和 port 统计，同一目标的不同 CA 配置共享该限额。需要本次请求使用新连接时，设置 `Request::bFreshConnection`。`[HttpClientPool] max_connections_per_server` 默认 4，限制每个目标的连接数；达到上限时排队，请求超时也覆盖排队时间。出队和首次发送前都会检查超时；已发送的请求不自动重发。`max_waiting_per_server` 默认 1024，`max_waiting_bytes_per_server` 默认 67108864，以编码后的请求头和正文计数，任一配置为 0 禁止排队，超过限额返回 `OI_ERR_BUSY`。`idle_timeout_ms` 默认 60000，空闲连接由秒级周期清理。新连接也计入上限，达到上限时需先回收空闲连接才能创建。
+绑定客户端和 URL 请求共用进程级 HTTP 会话管理器，并发请求使用独立会话；HTTP、HTTPS 及不同 CA 配置不混用连接；限额按 scheme、规范化 host 和 port 统计，同一目标的不同 CA 配置共享该限额。需要本次请求使用新连接时，设置 `Request::bFreshConnection`。`[HttpClientPool] max_connections_per_server` 默认 4，限制每个目标的连接数；达到上限时排队，请求超时也覆盖排队时间。出队和交给发送队列前都会检查超时。TLS 握手期间已接纳的明文可能在超时预算后送达；超时不能推断请求未执行，超时或断开后不自动重发，必要时业务应保证幂等。`max_waiting_per_server` 默认 1024，`max_waiting_bytes_per_server` 默认 67108864，以编码后的请求头和正文计数，任一配置为 0 禁止排队，超过限额返回 `OI_ERR_BUSY`。`idle_timeout_ms` 默认 60000，空闲连接由秒级周期清理。新连接也计入上限，达到上限时需先回收空闲连接才能创建。
 
 域名解析返回多个地址时，HTTP 可在请求发送之前连接失败后尝试下一个地址；请求发送后不自动重放。服务端对 `Expect: 100-continue` 先发送临时响应再接收正文，未知 expectation 返回 417。
 

@@ -95,7 +95,8 @@ using ColumnValueType = typename ColumnValue<T>::Type;
 
 template <typename V, typename M>
 concept DbComparisonValue = (std::is_arithmetic_v<M> && DbNumericParameter<V>) ||
-                            (!std::is_arithmetic_v<M> && std::is_convertible_v<const V&, M> && !std::is_null_pointer_v<V>);
+                            (!std::is_arithmetic_v<M> && std::is_convertible_v<const V&, M> && !std::is_null_pointer_v<V> &&
+                                (!std::is_arithmetic_v<ColumnValueType<M>> || DbNumericParameter<ColumnValueType<V>> || std::same_as<V, std::nullopt_t>));
 
 template <typename C, typename M>
 class FieldArithmetic
@@ -121,8 +122,9 @@ class Cond
 	template <typename V>
 	std::optional<Parameter> Encode(const Field<C>& stField, const V& stValue) const
 	{
-		if constexpr (std::is_arithmetic_v<ColumnValueType<M>> && DbNumericParameter<V>)
+		if constexpr (std::is_arithmetic_v<ColumnValueType<M>> && DbNumericParameter<ColumnValueType<V>>)
 		{
+			// Comparisons bind the original number, including an engaged optional.
 			return EncodeDbValue(stValue);
 		}
 		else
@@ -388,6 +390,14 @@ class UpdateSet
 	    requires DbComparisonValue<V, M>
 	UpdateSet& SetProperty(M C::*pMember, V stValue)
 	{
+		if constexpr (std::is_arithmetic_v<ColumnValueType<M>> && !std::same_as<V, ColumnValueType<V>>)
+		{
+			if (!stValue)
+			{
+				return SetProperty(pMember, std::nullopt);
+			}
+			return SetProperty(pMember, *stValue);
+		}
 		if constexpr (std::is_arithmetic_v<ColumnValueType<M>> && DbNumericParameter<V>)
 		{
 			if (!FitsNumber<ColumnValueType<M>>(stValue))
