@@ -1,6 +1,8 @@
-# c20corolib
+# CoroStack
 
-C++20 网络进程框架。业务写协议和协程，收发、回包配对、超时、重连由框架做完。同一条协程可以跑在单线程，也可以跑在多线程。
+简体中文 | [English](README.en.md)
+
+基于 C++20 协程的跨平台服务端框架。从协议定义生成 RPC 注册代码、二进制与 JSON 序列化代码及 MySQL 行映射。内置服务发现、HTTP、WebSocket 和 Redis，同一套业务代码可按需编译为单线程或多线程服务。
 
 ## 能做什么
 
@@ -13,7 +15,7 @@ C++20 网络进程框架。业务写协议和协程，收发、回包配对、�
 | HTTP | `co_await Client::Get` / `Post`，客户端可走 HTTPS；服务端注册路由，用 `Status` 设置状态码，见 [Web](docs/module.md#web) |
 | HTTP 中间件 | 普通路由与 WebSocket 握手可按需启用鉴权、登录锁和追踪，见 [HTTP 中间件](docs/module.md#http-中间件) |
 | WebSocket 服务端 | `RegisterWebSocket` 注册协程，用 `Receive`、`SendText` / `SendBinary` 收发，见 [WebSocket 服务端](docs/module.md#websocket-服务端) |
-| 数据库 | 连接池、参数绑定、事务 |
+| 数据库 | MySQL 连接池、参数绑定、强类型查询（筛选、关联、分组）、条件更新及事务，见 [数据库](docs/database.md) |
 | 定时 | 周期任务 `OnSecondUpdate`，空等 `co_await yield` |
 | 服务名 | `RouteManager::Call` 按名选一台；每台一条用 `ProtoMultiClientManager` |
 | 日志 | `SendLog`，日志服没连上时先攒着 |
