@@ -45,7 +45,7 @@ class SyncLinuxRemoteTests(unittest.TestCase):
                 sync.build_archive(repo, archive)
                 archives.append(archive)
 
-            foreign = home / "openidea-sync-foreign.tar"
+            foreign = home / "CoroStack-sync-foreign.tar"
             foreign.write_text("other upload", encoding="utf-8")
             barrier = threading.Barrier(2)
             uploaded = []
@@ -82,7 +82,7 @@ class SyncLinuxRemoteTests(unittest.TestCase):
             self.assertEqual(len(set(uploaded)), 2)
             for value in ("first", "second"):
                 self.assertEqual((home / value / "content.txt").read_text(encoding="utf-8"), value)
-            self.assertEqual(list(home.glob("openidea-sync*.tar")), [foreign])
+            self.assertEqual(list(home.glob("CoroStack-sync*.tar")), [foreign])
 
             for failure in ("scp", "apply"):
                 with self.subTest(failure=failure):
@@ -97,7 +97,7 @@ class SyncLinuxRemoteTests(unittest.TestCase):
                         with self.assertRaisesRegex(SystemExit, failure + " failed"):
                             sync.sync_one(hosts[0], root / "id", archives[0], checks, False)
                     self.assertEqual(foreign.read_text(encoding="utf-8"), "other upload")
-                    self.assertEqual(list(home.glob("openidea-sync*.tar")), [foreign])
+                    self.assertEqual(list(home.glob("CoroStack-sync*.tar")), [foreign])
                     self.assertEqual((home / "first" / "content.txt").read_text(encoding="utf-8"), "first")
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("bash") and shutil.which("mv"), "requires Linux shell")
@@ -180,8 +180,8 @@ class SyncLinuxRemoteTests(unittest.TestCase):
 
     def test_apply_script_lf_and_markers(self):
         text = sync.apply_script(
-            "/home/u/openidea",
-            "/home/u/openidea-sync.tar",
+            "/home/u/CoroStack",
+            "/home/u/CoroStack-sync.tar",
             [("modules/ipcclient/src/test_coro.cpp", "live_ns=")],
         )
         self.assertNotIn("\r", text)
@@ -190,7 +190,7 @@ class SyncLinuxRemoteTests(unittest.TestCase):
         self.assertIn("tools/test_matrix.py", text)
 
     def test_busy_script_uses_safe_set(self):
-        text = sync.busy_script("/home/u/openidea")
+        text = sync.busy_script("/home/u/CoroStack")
         self.assertNotIn("\r", text)
         self.assertIn("BUSY=0", text)
 

@@ -25,7 +25,7 @@
 
 - 历史：2026-11-11 Linux MT 的 BLPOP 3 秒在客户端 2 秒超时后，同连接 PING 偶发 `ok=0 status=1 reply_type=-1 wall_ms≈2010`、`hold done bad=1`；单独三次挂一次，无并行负载也出现，Windows/Linux ST 当时未见。正常约 900–1100ms；隔离诊断四次通过耗时 1040/910/844/849ms，后三次 MONITOR 显示同上游连接在 BLPOP 后约 3.01–3.08 秒执行 PING，**不能证明回包送达**。未找到原失败日志、未抓到失败时间线。
 - 11 月 28 日 WSL MT 快照观察到 2005 ms 超时，日志在本机 `.local/hosted-final-nov28-mt/linux-mt/mt-tests.log`；随后定向复测 1074 ms 成功。
-- 当日 WSL ST 局部 sanitizer Hold 前两次分别 2001/2013 ms 超时，未采到同轮 Redis 时间线；相同二进制终轮 970 ms 通过，MONITOR 显示 BLPOP 后约 3.008 秒收到 PING，不能证明前两次回包到达，见[当时测试记录](https://github.com/orikiaru/openidea/blob/ec8ebfb/docs/lasttesting.md#全量2026-11-28定时器释放与借用约束)。这三次失败缺少同轮网络包，尚不能逐一归因。
+- 当日 WSL ST 局部 sanitizer Hold 前两次分别 2001/2013 ms 超时，未采到同轮 Redis 时间线；相同二进制终轮 970 ms 通过，MONITOR 显示 BLPOP 后约 3.008 秒收到 PING，不能证明前两次回包到达，见[当时测试记录](https://github.com/orikiaru/CoroStack/blob/ec8ebfb/docs/lasttesting.md#全量2026-11-28定时器释放与借用约束)。这三次失败缺少同轮网络包，尚不能逐一归因。
 - 后续同插桩范围的 WSL ST Hold 通过，late ping 870 ms，Redis 时间线中两条命令相距 3.039 秒。
 - 后续 WSL ST 单 TU 插桩使用原 2000 ms 超时、3 秒 BLPOP，未启用 MONITOR；两段本机 TCP 内核时间以客户端 BLPOP 为零点：上游 BLPOP +0.050 ms，客户端 PING +2149.510 ms、代理发往上游 +2149.593 ms，上游空回执及 PONG +3089.525 ms、代理发客户端 +3089.610 ms，业务 PING 成功，耗时 940 ms。这是正常样本。
 - 静态核对：超时项仍留队认领自己的回包、断连按会话清理，FIFO 与 `m_iSwept` 账目自洽，未确认旧回复串位。
@@ -57,7 +57,7 @@
 
 ## D. 外围工具、规则与检查覆盖
 
-- **13 文件存量格式失败与 AST 缺依赖**：事实边界见 [历史报告](<https://github.com/orikiaru/openidea/blob/bb07983eca2bf37ca1f9da2e78838fe84e5eca3b/docs/lasttesting.md#L110>)；2026-11-12 缺 Python clang/libclang，规则自身 9 项通过不能替代实际 AST 扫描。延期：规范化不混近期正确性定位；下次规则批次前持久安装依赖，按 [命名检查入口](<tools/check_field_names.py>)及编译数据库扫描、区分存量，固定 clang-format 18.1.8 并审核批量 diff，不能称全仓格式已过。
+- **13 文件存量格式失败与 AST 缺依赖**：事实边界见 [历史报告](<https://github.com/orikiaru/CoroStack/blob/bb07983eca2bf37ca1f9da2e78838fe84e5eca3b/docs/lasttesting.md#L110>)；2026-11-12 缺 Python clang/libclang，规则自身 9 项通过不能替代实际 AST 扫描。延期：规范化不混近期正确性定位；下次规则批次前持久安装依赖，按 [命名检查入口](<tools/check_field_names.py>)及编译数据库扫描、区分存量，固定 clang-format 18.1.8 并审核批量 diff，不能称全仓格式已过。
 - **机械规则**：[历史规则清单](<docs/review-20261124.md#61-规则机械项>)保留 test_rpc_pending 三处默认捕获、生成器与三个模块 main 默认捕获、test_rpc_output/test_rpc_service 的 `||` 多 co_await、timer-before-init 引栈负例。延期：统一规则批次做，相关文件下次改动时优先同步修正（防继续复制），核对真实生命周期/失败路径；生成器要改源再生成，负例不能依赖「一定拒绝」而留下悬空引用。
   - 11-26 复核：上述默认捕获仍在（[main.cpp](<modules/ipcclient/src/main.cpp#L214>)，test_rpc_pending 的 [169](<modules/ipcclient/src/test_rpc_pending.cpp#L169>)、[632](<modules/ipcclient/src/test_rpc_pending.cpp#L632>)、[636](<modules/ipcclient/src/test_rpc_pending.cpp#L636>)、[655](<modules/ipcclient/src/test_rpc_pending.cpp#L655>) 行）。新增两处同类：[test_schedule](<modules/ipcclient/src/test_schedule.cpp#L59-L67>) `StartTask` 引用捕获栈上变量且未在本帧 await（靠后续循环等完成，目前不悬挂）；[test_blocking](<modules/ipcclient/src/test_blocking.cpp#L398>) 把左值 `pProbe` 直接交给 `RunBlocking`。
 - **clock 注入有效性**：[历史弱断言](<docs/review-20261125.md#4-新增-p2p3测试有效性>)未核对 so 存在、加载与实际时间偏移。延期：不塞进近期关键假绿批；**下次 clock 专项之前必须先证明注入生效**，失效要失败而非 PASS，不放宽业务断言。

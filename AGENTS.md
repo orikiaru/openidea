@@ -176,7 +176,7 @@ Redis 标准接口只提供单 key 接口，禁止隐式多 key 查询或自动�
 - 修改字段时同步修改定义、构造初始化、访问点、协议源文件、生成器和文档；不要只改生成产物。
 - 二进制协议字段号不随命名变化。已有配置键和外部 JSON 键保持兼容，协议可用 `[json 原键名]` 指定 JSON 名称。
 - 去掉旧下划线后检查参数/局部变量遮蔽成员，尤其 setter 不能变成自赋值。构造函数初始化列表里，冒号左边是成员、括号里是同名参数，这是允许的。函数体里不能靠同名自赋值，改名区分，不用 `this->` 掩盖。重命名必须跑真实收发回归，不能只看编译。
-- 命名检查：`python3 tools/test_field_names.py`；C++ 成员/参数/局部变量扫描使用安装了 libclang 的 Python 运行 `tools/check_field_names.py --build-dir ~/openidea-build-gcc13`。完整回归使用 `python3 tools/run_regressions.py --case all`，按上面的平台和线程要求跑，包含原四类测试以及注册发现、Web 收发。
+- 命名检查：`python3 tools/test_field_names.py`；C++ 成员/参数/局部变量扫描使用安装了 libclang 的 Python 运行 `tools/check_field_names.py --build-dir ~/CoroStack-build-gcc13`。完整回归使用 `python3 tools/run_regressions.py --case all`，按上面的平台和线程要求跑，包含原四类测试以及注册发现、Web 收发。
 
 # 容器遍历与迭代器
 

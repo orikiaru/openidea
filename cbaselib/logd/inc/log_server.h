@@ -23,5 +23,5 @@ class LogServer : public ::OI::Rpc::ProtoSessionManager
 	::OI::Net::Session* CloneSession() override
 	{
 		return new LogServerSession(this);
-	} //自定制回话类型
+	} // 自定制回话类型 / Custom session type
 };

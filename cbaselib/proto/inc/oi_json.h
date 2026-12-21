@@ -81,6 +81,7 @@ inline bool FromJsonValue(const Json::Value& stInput, bool& bOutput)
 	return true;
 }
 // 只接受整数 token，先检查目标范围，避免截断和有符号/无符号溢出。
+// Accept integer tokens only. Check the target range first to prevent truncation and signed or unsigned overflow.
 template <typename T>
 std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool>, bool>
 FromJsonValue(const Json::Value& stInput, T& stOutput)
@@ -116,6 +117,7 @@ FromJsonValue(const Json::Value& stInput, T& stOutput)
 }
 
 // 在字符串有效期内完整解析整数键，不依赖 errno 或区域设置。
+// Parse the entire integer key while the string is valid, independently of errno and locale.
 template <typename T>
 bool ParseJsonIntegerKey(const std::string& sKey, T& stOutput)
 {
@@ -174,6 +176,7 @@ inline bool FromJsonValue(const Json::Value& stInput, ::OI::Base::Bytes& stOutpu
 }
 
 // 容器可以相互嵌套。实例化元素编解码前，所有可选重载必须已声明。
+// Containers can nest. Declare all candidate overloads before instantiating element codecs.
 template <typename V>
 bool FromJsonValue(const Json::Value& stInput, std::map<std::string, V>& stOutput);
 template <typename V>
@@ -385,6 +388,7 @@ auto ToJsonValue(Json::Value& stOutput, const T& stInput) -> decltype(stInput.To
 }
 
 // 数据库 [dbjson] 用这套把一条 vector、map 或 rpcdata 收成 JSON 文本。
+// Database [dbjson] uses this codec to serialize a vector, map or rpcdata value as JSON text.
 template <typename T>
 std::string ToJsonText(const T& stValue)
 {

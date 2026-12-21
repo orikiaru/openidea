@@ -68,6 +68,7 @@ struct Message
 	std::shared_ptr<BodySource> pBodySource;
 	int32_t SetJson(const Json::Value& stValue);
 	int32_t GetJson(Json::Value& stValue) const;
+	// 使用 rpcdata 和类型化容器时需包含 oi_http_json.h。
 	// Include oi_http_json.h for rpcdata and typed containers.
 	template <typename T>
 	int32_t SetJson(const T& stValue);
@@ -112,6 +113,7 @@ class QueryParams
 	std::vector<std::string> GetAll(std::string_view sName) const;
 
 	// 单值操作命中第一个同名参数。
+	// Single-value operations select the first parameter with the given name.
 	const_iterator find(std::string_view sName) const;
 	const std::string& at(std::string_view sName) const;
 	size_t count(std::string_view sName) const;

@@ -10,6 +10,7 @@ namespace Net
 
 class SessionManager;
 // 绑定口负责读。每个 peer 通过 dup 取得自己的描述符和通道，在本会话的 fd 上发送整包。
+// The bound socket reads. Each peer gets its own descriptor via dup and a channel, then sends whole datagrams on its session descriptor.
 class UDP_Channel : public Channel
 {
 	friend class SessionManager;
@@ -18,6 +19,7 @@ class UDP_Channel : public Channel
 	uint16_t m_iLocalPort;
 	::OI::Base::Bytes m_stInput;
 	// 每项是一个发往本 peer 的完整数据报。相邻协议帧可合包；裸包独占一项。
+	// Each entry is a complete datagram for this peer. Adjacent protocol frames can share one, but raw packets always have their own.
 	std::deque<::OI::Base::Bytes> m_vPackets;
 	bool m_bTailFramed = false;
 	int32_t QueuePacket(bool bFramed);

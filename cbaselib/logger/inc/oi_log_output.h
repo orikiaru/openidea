@@ -11,6 +11,7 @@
 namespace OI::Log
 {
 // 框架启动时配置，停止业务线程后排空。文件只由本进程的写线程使用。
+// Configure during framework startup and drain after application threads stop. Only this process's writer accesses the file.
 class LogOutput
 {
 	DECLARE_SINGLETON(LogOutput)

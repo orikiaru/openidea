@@ -107,7 +107,7 @@ class MultiCase(Case):
         # Keep the process hosting both listeners alive. New ownership tokens prove
         # it registered both names on the new connection before the client calls.
         expected = {(b"peerserver", 1), (b"peerserver", 2), (b"IpcUdp", 2)}
-        keys = {entry: b"oi:{openidea.dev}:owner:%s:%d" % entry for entry in expected}
+        keys = {entry: b"oi:{CoroStack.dev}:owner:%s:%d" % entry for entry in expected}
 
         def wait_for_registrations(previous, stage):
             deadline = time.monotonic() + 10

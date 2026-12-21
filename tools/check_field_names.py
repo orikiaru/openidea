@@ -1,7 +1,7 @@
 """Audit owned C++ members, parameters and locals using libclang.
 
 Requires: python -m pip install libclang
-Usage: python tools/check_field_names.py --build-dir ~/openidea-build-gcc13
+Usage: python tools/check_field_names.py --build-dir ~/CoroStack-build-gcc13
 """
 import argparse
 from concurrent.futures import ProcessPoolExecutor

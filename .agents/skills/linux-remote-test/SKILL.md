@@ -1,7 +1,7 @@
 ---
 name: linux-remote-test
 description: >-
-  在 Windows 宿主上通过公钥 SSH，到本机 .local/linux-hosts.json 记录的 Linux 机器编译并跑 openidea 回归。
+  在 Windows 宿主上通过公钥 SSH，到本机 .local/linux-hosts.json 记录的 Linux 机器编译并跑 CoroStack 回归。
   用户说远程 Linux 测试、Linux 全量、4 核多线程、2 核单线程、远程 test_matrix 时使用。
   地址不进仓库；记录缺 IP 或用户名时先问用户，用户不提供则改用 WSL。
 ---
@@ -18,9 +18,9 @@ description: >-
 
 文件不存在，或某台机器缺 `ip`、`user` 时，先问用户。用户不提供，就改用 WSL（`docs/testing.md` 第 3 节），之后一直用 WSL，直到用户再次明确说用远程机器。
 
-`hosts[]` 里 `role` 为 `mt` 的机器默认编译 Release 并跑多线程，`jobs` 用记录值。`role` 为 `st` 的机器默认只跑单线程。单线程构建目录是多线程目录名加 `-st`（默认 `$HOME/openidea-build-gcc13-st`），不要把同一目录改回另一种模式再编。一台机器不要同时跑两种模式。两台机器可以同时各跑自己的模式，但不要共用构建目录。
+`hosts[]` 里 `role` 为 `mt` 的机器默认编译 Release 并跑多线程，`jobs` 用记录值。`role` 为 `st` 的机器默认只跑单线程。单线程构建目录是多线程目录名加 `-st`（默认 `$HOME/CoroStack-build-gcc13-st`），不要把同一目录改回另一种模式再编。一台机器不要同时跑两种模式。两台机器可以同时各跑自己的模式，但不要共用构建目录。
 
-可选字段有则用，没有就按下面探测，不要猜另一台机器的路径：`identity`、`cmake`、`redis`、`source`、`build`。默认私钥是 `%USERPROFILE%\.ssh\id_rsa`，源码 `$HOME/openidea`，构建目录 `$HOME/openidea-build-gcc13`。
+可选字段有则用，没有就按下面探测，不要猜另一台机器的路径：`identity`、`cmake`、`redis`、`source`、`build`。默认私钥是 `%USERPROFILE%\.ssh\id_rsa`，源码 `$HOME/CoroStack`，构建目录 `$HOME/CoroStack-build-gcc13`。
 
 ## 登录
 
@@ -46,7 +46,7 @@ python tools/sync_linux_remote.py --role all
 
 可选：`--require-text modules/ipcclient/src/coro_mgr.cpp:live_ns=` 同步后校验远端文件内容；`--identity` 覆盖私钥；`--force` 才在远端看似忙碌时仍同步（默认拒绝）。
 
-脚本会读 `.local/linux-hosts.json`，打 tar（含 `.git`，排除 `.local`、`build-win`、`build-clangd*`、`deploy/bin`、`.vs`、`__pycache__`），公钥 `scp` 后在远端解到临时目录再原子替换 `source`（默认 `$HOME/openidea`）。远端已有 `test_matrix.py` 或 `run_regressions.py` 时默认不同步、也不要再开矩阵。不要删除 `$HOME/opt`、已有 Redis/CMake 安装，或 `$HOME/openidea-test-results`。单测：`python tools/test_sync_linux_remote.py`。
+脚本会读 `.local/linux-hosts.json`，打 tar（含 `.git`，排除 `.local`、`build-win`、`build-clangd*`、`deploy/bin`、`.vs`、`__pycache__`），公钥 `scp` 后在远端解到临时目录再原子替换 `source`（默认 `$HOME/CoroStack`）。远端已有 `test_matrix.py` 或 `run_regressions.py` 时默认不同步、也不要再开矩阵。不要删除 `$HOME/opt`、已有 Redis/CMake 安装，或 `$HOME/CoroStack-test-results`。单测：`python tools/test_sync_linux_remote.py`。
 
 跨源码快照复用外置构建目录做定向验收时，使用 `test_matrix.py --clean-build` 或全新的构建目录，并在运行前核对实际测试产物对应当前源码。同步 tar 保留源文件 mtime，新内容可能比已有对象文件旧；源码内容已更新和增量构建成功都不足以证明产物已更新。必要时核对对象、库和可执行文件的符号及 Build ID，保留旧产物与失败证据。
 
@@ -68,7 +68,7 @@ python tools/sync_linux_remote.py --role all
 远程清理：
 
 ```sh
-python3 tools/cleanup_linux_tests.py --root "$HOME/openidea"
+python3 tools/cleanup_linux_tests.py --root "$HOME/CoroStack"
 ```
 
 它按仓库路径和 `.oi-test-owner.json` 匹配，并跳过命令行里带 `:6379` 的 Redis。不要按进程名杀，不要另写 `pkill`/`kill`。清理失败或有残留就报错并停止。
@@ -81,23 +81,23 @@ Windows 宿主上的 WSL 路仍用 `python tools/kill_test_procs.py`，见 `docs
 
 ## 跑矩阵
 
-同一构建目录上已有矩阵时不要再开。结果目录用新的 `$HOME/openidea-test-results/<lane>-<日期>`，不要覆盖上一轮失败目录。标准输出写到同级的 `runner.log`。
+同一构建目录上已有矩阵时不要再开。结果目录用新的 `$HOME/CoroStack-test-results/<lane>-<日期>`，不要覆盖上一轮失败目录。标准输出写到同级的 `runner.log`。
 
 ```sh
 export PATH="$HOME/opt/cmake/bin:$PATH"
 # 仅当预检证明需要时：
 # export LD_LIBRARY_PATH="$HOME/opt/cmake/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-cd "$HOME/openidea"
-python3 tools/cleanup_linux_tests.py --root "$HOME/openidea"
+cd "$HOME/CoroStack"
+python3 tools/cleanup_linux_tests.py --root "$HOME/CoroStack"
 python3 tools/test_matrix.py --platform native --mode <mt|st> --jobs <jobs> --case all \
-  --build-dir "$HOME/openidea-build-gcc13" \
+  --build-dir "$HOME/CoroStack-build-gcc13" \
   --redis-binary "<预检得到的 redis-server>" \
-  --artifacts "$HOME/openidea-test-results/<lane>-<日期>"
+  --artifacts "$HOME/CoroStack-test-results/<lane>-<日期>"
 ```
 
 全量大约数分钟到二十分钟。长任务只用 `setsid nohup python3 tools/test_matrix.py ... > runner.log 2>&1 &` 启动，判断结束只看 artifacts 里 `summary.json` 的 `completed` 字段或 `test_matrix` 进程是否还在，不要自己另造退出码文件。不要在编译或用例中途重开。
 
-单线程用 `--mode st`，构建目录是 `$HOME/openidea-build-gcc13-st`，结束后该目录的 `CMakeCache.txt` 仍是 `OI_IPC_SINGLE_THREAD:BOOL=ON`。多线程目录保持 `OFF`。不要再编回另一种模式。`summary.json` 的 `restore_skipped` 为 true，`restored` 为 false。编译成功不等于用例通过。
+单线程用 `--mode st`，构建目录是 `$HOME/CoroStack-build-gcc13-st`，结束后该目录的 `CMakeCache.txt` 仍是 `OI_IPC_SINGLE_THREAD:BOOL=ON`。多线程目录保持 `OFF`。不要再编回另一种模式。`summary.json` 的 `restore_skipped` 为 true，`restored` 为 false。编译成功不等于用例通过。
 
 只在显式要求时跑的用例（例如 `mysql`）直接加在上面的 `test_matrix.py` 命令上：`--mysqld "$MYSQL/bin/mysqld" --define OI_MYSQL_INCLUDE_DIR="$MYSQL/include" --define OI_MYSQL_LIBRARY="$MYSQL/lib/libmysqlclient.so"`。缺 `libaio` 时把已有兼容库目录加进 `LD_LIBRARY_PATH`。不要单独先编译再跑 mysql。
 

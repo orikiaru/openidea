@@ -1,5 +1,7 @@
 # 定时器
 
+简体中文 | [English](timer.en.md)
+
 定时器是分层时间轮，由 `BaseTimerManager` 管。
 
 | 文件 | 作用 |

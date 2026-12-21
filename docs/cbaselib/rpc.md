@@ -6,15 +6,15 @@
 
 | 用途 | 声明 |
 | --- | --- |
-| 从形参推出，含成员函数 | [`RegisterRpcHandler`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L52) |
-| 显式请求类型 | [`RegisterRpcHandler`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L90) |
-| 显式请求和回包 | [`RegisterRpcHandler`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L95) |
-| 回调本次请求的原会话 | [`RpcContext::Call`](../../cbaselib/proto/inc/oi_rpc_coro.h#L58) |
-| 指定会话调用，结果写入输出 | [`ProtoSessionManager::Call`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L164) |
-| 客户端这条连接 | [`ProtoClientManager::Call`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L265) |
-| 按服务名任选一台 | [`RouteManager::Call`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L497) |
-| 多连接任选一台 | [`CallAny`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L430) |
-| 带响应体的结果 | [`RpcResult`](../../cbaselib/proto/inc/oi_rpc_coro.h#L493) |
+| 从形参推出，含成员函数 | [`RegisterRpcHandler`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L58) |
+| 显式请求类型 | [`RegisterRpcHandler`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L96) |
+| 显式请求和回包 | [`RegisterRpcHandler`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L101) |
+| 回调本次请求的原会话 | [`RpcContext::Call`](../../cbaselib/proto/inc/oi_rpc_coro.h#L65) |
+| 指定会话调用，结果写入输出 | [`ProtoSessionManager::Call`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L173) |
+| 客户端这条连接 | [`ProtoClientManager::Call`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L284) |
+| 按服务名任选一台 | [`RouteManager::Call`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L560) |
+| 多连接任选一台 | [`CallAny`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L481) |
+| 带响应体的结果 | [`RpcResult`](../../cbaselib/proto/inc/oi_rpc_coro.h#L533) |
 
 普通模块在组件声明中列出接收的协议，由生成代码登记。下面的手动登记示例适用于未由模块声明生成注册的接入：
 
@@ -48,7 +48,7 @@ if (iRet != OI_OK)
 
 > **注意：** `RegisterRpcHandler(fn)` 从形参推出类型。显式写 `RegisterRpcHandler<Req>(fn)` 或 `RegisterRpcHandler<Req, Res>(fn)`，这两个重载收自由函数或 lambda。成员函数在登记时把当前管理器 `dynamic_cast` 成所属类：当前对象必须是该类或其派生，否则抛 `std::logic_error`。该类还须继承 `ProtoSessionManager`。
 
-> **注意：** 输出引用版 `RpcCall` 先看返回码，再读输出。非 0 时输出保持调用前的值。时长用 [`OI::Timer::MS`](../../cbaselib/timer/inc/oi_duration.h#L65)，默认 [`Seconds(180)`](../../cbaselib/proto/inc/oi_rpc_coro.h#L576)。
+> **注意：** 输出引用版 `RpcCall` 先看返回码，再读输出。非 0 时输出保持调用前的值。时长用 [`OI::Timer::MS`](../../cbaselib/timer/inc/oi_duration.h#L71)，默认 [`Seconds(180)`](../../cbaselib/proto/inc/oi_rpc_coro.h#L619)。
 
 > **注意：** 不带输出的直连等待对象只能 `co_await` 一次。再次等待或等待已经移走的对象会抛 `std::logic_error`。
 

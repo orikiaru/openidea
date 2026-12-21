@@ -77,7 +77,7 @@ class BuildCommandTests(unittest.TestCase):
         for windows in (True, False):
             for mode in ("mt", "st"):
                 with self.subTest(windows=windows, mode=mode):
-                    expected = (build.ROOT / "build-win" if windows else Path.home() / "openidea-build-gcc13")
+                    expected = (build.ROOT / "build-win" if windows else Path.home() / "CoroStack-build-gcc13")
                     if mode == "st":
                         expected = expected.with_name(expected.name + "-st")
                     with mock.patch.object(build, "WINDOWS", windows), \

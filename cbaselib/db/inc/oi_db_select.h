@@ -4,6 +4,7 @@
 
 namespace OI::Db
 {
+// 每个查询块有独立作用域。AsTable 在后续关联或筛选前结束当前作用域。
 // A select block has one scope. AsTable closes it before a later join or filter.
 class SqlSelect
 {
@@ -93,6 +94,7 @@ class SqlSelect
 	struct Item
 	{
 		Part stValue;
+		// 副本共享这个投影的身份。仅使用相同的名称无法复用该身份。
 		// Copies share this projection's identity. Reusing the spelling does not.
 		std::shared_ptr<const std::string> pName;
 	};

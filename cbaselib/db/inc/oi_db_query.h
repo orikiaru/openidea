@@ -6,6 +6,7 @@
 namespace OI::Db
 {
 // 条件只持有由字段描述生成的 SQL 片段和已绑定的值。空片段表示构造失败。
+// Conditions own only SQL fragments generated from field descriptors and their bound values. An empty fragment signals failure.
 template <typename C>
 class Predicate
 {
@@ -124,6 +125,7 @@ class Cond
 	{
 		if constexpr (std::is_arithmetic_v<ColumnValueType<M>> && DbNumericParameter<ColumnValueType<V>>)
 		{
+			// 比较时绑定原始数值，包括有值的 optional 中的数值。
 			// Comparisons bind the original number, including an engaged optional.
 			return EncodeDbValue(stValue);
 		}
@@ -326,12 +328,15 @@ bool AppendPickedName(std::vector<std::string>& vNames, M C::*pMember)
 }
 
 // 成员指针换成列名，按传入顺序。不是数据库字段或重复时返回 false。
+// Resolve member pointers to column names in input order. Return false for duplicates or unmapped members.
 template <typename C, typename... M>
 bool PickedNames(std::vector<std::string>& vNames, M C::*... pMembers)
 {
 	return (AppendPickedName(vNames, pMembers) && ...);
 }
 
+// SET 表达式只接受已映射的成员和绑定值。MySQL 按从左到右的顺序赋值，
+// 因此表达式不能读取已经被前一项覆盖的列。
 // SET expressions only take mapped members and bound values. MySQL assigns
 // left-to-right, so an expression cannot read a column already overwritten.
 template <typename C>
@@ -357,6 +362,7 @@ class UpdateSet
 		else if constexpr (std::is_floating_point_v<V>)
 		{
 			// 最大 64 位整数转 double 会向上舍入，用二的幂作为开区间上界。
+			// Converting the largest 64-bit integer to double rounds up. Use a power of two as the exclusive upper bound.
 			const auto dLimit = std::ldexp(1.0, std::numeric_limits<M>::digits);
 			const auto dLower = std::is_signed_v<M> ? -dLimit : 0.0;
 			return stValue >= dLower && stValue < dLimit && std::trunc(stValue) == stValue;
@@ -760,6 +766,7 @@ class TableProjection
 	using Tuple = std::tuple<M...>;
 	using First = std::tuple_element_t<0, Tuple>;
 	// 模板输出不使用 vector<bool>。单个布尔列沿用框架约定输出 0/1。
+	// Avoid vector<bool> in template results. A single Boolean column returns 0 or 1 by convention.
 	using Value = std::conditional_t<sizeof...(M) == 1, std::conditional_t<std::same_as<First, bool>, int32_t, First>, Tuple>;
 	Client m_stClient;
 	BoundSql m_stSql;

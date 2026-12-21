@@ -16,13 +16,13 @@
 
 有行为的改动，Linux 和 Windows 都要跑。默认还要单线程、多线程各跑一遍，缺一套不算测完。只有改动明确跟线程无关、并且是纯逻辑时，可以不切单线程和多线程；这种例外要在回复里写明。协程、挂起、调度、`Task`、`StartTask`、`co_await`、`yield` 一定涉及单线程和多线程，不能当成纯逻辑跳过。
 
-单线程和多线程指 `ipcclient` 和 `ipcserver`。`logd` 只能多线程。`redisserver` 按它自己的编译选项是单线程。Linux 优先用本机 `.local/linux-hosts.json` 里的远程机器，这个文件不进仓库：4 核那台编译 Release 并跑多线程，2 核那台跑单线程，用户名以文件为准，只走公钥，不把密码写进代码或命令。文件不存在，或里面缺 IP、用户名时，先问用户。用户选择不提供，就改用 WSL，构建目录 `~/openidea-build-gcc13`；之后一直用 WSL，直到用户再次明确说用远程机器。Windows 用 `build-win`（Visual Studio 17 2022，x64），同样两种线程模式各编一次。两边的可执行文件都在 `deploy/bin`，换平台或换线程模式之前先编出要跑的那一套。单线程和多线程各用各的构建目录：多线程是 `build-win` 或 `~/openidea-build-gcc13`，单线程是同级的 `build-win-st`、`~/openidea-build-gcc13-st`。不要把同一目录改回另一种线程模式再编一遍。回归入口是 `python3 tools/run_regressions.py --case all`。Linux 无论在远程还是 WSL，都用 `-DOI_IPC_SINGLE_THREAD=ON` 和 `OFF` 各编一次。
+单线程和多线程指 `ipcclient` 和 `ipcserver`，构建工具同时切换 `webclient`。`logd` 只能多线程。`redisserver` 按它自己的编译选项是单线程。Linux 优先用本机 `.local/linux-hosts.json` 里的远程机器，这个文件不进仓库：4 核那台编译 Release 并跑多线程，2 核那台跑单线程，用户名以文件为准，只走公钥，不把密码写进代码或命令。文件不存在，或里面缺 IP、用户名时，先问用户。用户选择不提供，就改用 WSL，构建目录 `~/CoroStack-build-gcc13`；之后一直用 WSL，直到用户再次明确说用远程机器。Windows 用 `build-win`（Visual Studio 17 2022，x64），同样两种线程模式各编一次。Linux 可执行文件在 `deploy/bin`，Windows Release 在 `deploy/bin/Release`；换平台或换线程模式之前先编出要跑的那一套。单线程和多线程各用各的构建目录：多线程是 `build-win` 或 `~/CoroStack-build-gcc13`，单线程是同级的 `build-win-st`、`~/CoroStack-build-gcc13-st`。不要把同一目录改回另一种线程模式再编一遍。直接运行全量时用 `python3 tools/run_regressions.py --case all --expect-thread mt`，单线程改为 `--expect-thread st`。Linux 无论在远程还是 WSL，都用 `-DOI_IPC_SINGLE_THREAD=ON` 和 `OFF` 各编一次。
 
 `ipcclient` 里四个测试入口都要跑到：`TestEcho`、`TestLog`、`TestRedis`、`TestHold`。开关在 `deploy/config/ipcclient.toml` 的 `[Test]`：`echo`、`log`、`redis`、`hold`。一次只开一个。`TestCoro` 的 `coro` 和 `tools/gen_dispatch_bench.py` 的序列化压力不进 `--case all`。一个月测一次，同一台机器上一次只跑一个，不要并排占满 CPU。结果写进 `docs/lasttesting.md`。
 
 测的是 `logd`、`ipcserver`、`ipcclient` 这三个进程。不要另写一个日志客户端。日志从 `TestLog` 发出，回声从 `TestEcho` 发出。
 
-Linux 产物在 `.local/linux-hosts.json` 指定的远程机器上编、在那台机器上跑；用户没提供地址时改在 WSL 里编、在 WSL 里跑。构建目录是 `~/openidea-build-gcc13`，可执行文件在 `deploy/bin`。进程的当前目录必须是某层 `bin`，配置在同级的 `config`。`logd` 读 `../config/logd.toml`，另外两个读 `../config/<名字>.toml`。
+Linux 产物在 `.local/linux-hosts.json` 指定的远程机器上编、在那台机器上跑；用户没提供地址时改在 WSL 里编、在 WSL 里跑。构建目录是 `~/CoroStack-build-gcc13`，可执行文件在 `deploy/bin`。进程的当前目录必须是某层 `bin`，配置在同级的 `config`。`logd` 读 `../config/logd.toml`，另外两个读 `../config/<名字>.toml`。
 
 跑之前把这三份 toml 拷到临时目录再改，不要改仓库里的那份。日志目录改到 `/tmp` 下面，不要写进仓库。
 
@@ -66,7 +66,7 @@ Redis 迟到回包检查保留客户端 2 秒截止时间及上游 3 秒 BLPOP�
 配置命令行参数检查随矩阵每种线程模式运行，也可定向执行 `python3 tools/test_config_arguments.py --bin-dir deploy/bin`，成功输出 `config arguments PASS`。检查七个程序默认路径和带空格的显式路径实际进入配置解析，检查 ipcserver 旧位置参数及显式配置优先级、缺值与重复参数拒绝，并检查 ipcclient 和 logd 的初始化前探针在配置参数前后均保持原结果。选中路径用无效 TOML 的解析失败消息核验；另在默认配置不存在时用合法配置运行 ipcclient 的 UDP 关闭探针，验证两种参数顺序均能成功初始化和执行。该检查不需要测试钩子。
 
 - Windows 原生 MSVC x64 Release、Linux WSL GCC 13，各运行多线程 MT 和单线程 ST，共四组。
-- ST/MT 只切换 ipcclient、ipcserver；logd 固定多线程，redisserver/registry 按各自配置单线程。
+- ST/MT 切换 ipcclient、ipcserver 和 webclient；logd 固定多线程，redisserver/registry 按各自配置单线程。
 - `log-output` 检查 debug、info、warning、error 四档过滤，以及无需 logd 的进程内单文件输出；远程协议兼容旧 wire 级别 0 和 1，均按 debug 落盘。单参数覆盖原样百分号、字符串、已有字符串流和自定义类型；多参数覆盖 printf 格式化。流式覆盖操纵符、自定义类型、已有字符串流、过滤时自定义插入调用次数、换行、嵌入 NUL 和插入异常不输出半行；真实 FIFO 背压和 `/dev/full` 磁盘故障检查仅在 Linux 执行。
 - `all` 包含 28 项：echo、reset、registry、rpc-ingress、tcp-error-rearm、tcp-close-reclaim、log-rotation、log、log-output、log-backpressure、log-contract、disk-full、redis、redis-limit、redis-shutdown、redis-queue-timeout、redis-silent-upstream、redis-backpressure-bytes、redis-backpressure-count、redis-fairness、hold、multi、local、udp、rpc-admission-count、rpc-admission-bytes、web、web-coro。`local` 使用静态实例配置，`multi` 使用动态注册。数据库场景需另传 `--mysqld`。
 - Linux 全量默认运行纯协程 ASan/UBSan 探针；定向矩阵可用 `--asan` 显式运行，探针和其编译到的头文件受插桩，已有静态库不因此重编。探针核对具名值捕获在创建作用域结束及挂起后保持有效，异常完成后调用方观察异常、执行一次且最后引用释放一次。Linux 可额外运行 clock-forward、clock-back；校时故障只影响测试子进程，绝不调整宿主机时钟。
@@ -157,7 +157,7 @@ Linux：优先用仓库根目录 `.local/linux-hosts.json` 里的远程机器。
 测试占用本机端口 19995、17981、16379、16380、17990、17992、17993，另有 UDP 17983。测试 Redis 用 16380，不用 6379：Windows 动态端口段可能被 Hyper-V/WinNAT 保留，本机已有的 6379 Redis 也不会和测试冲突。复制出的 `redisserver.toml`、`registry.toml` 由脚本改到 16380，仓库里的配置仍是 6379。运行前脚本探测占用；不杀其他人的服务。同一份工作目录内不要并行；要并行就用 `tools/parallel_matrix.py`，它把工作目录同步成四份（Windows 在 `F:/oi-par`，Linux 在 WSL 的 `/root/oi-par`），Windows MT/ST、Linux MT/ST 各用一份，`--port-offset` 依次为 0、1000、2000、3000，所有测试端口整体平移，互不抢占。同一路副本不能同时被两次 `parallel_matrix.py` 使用：启动前只要所选任一路副本下还有进程，就整次拒绝并列出这些进程，不同步也不杀进程，先用 `python tools/kill_test_procs.py --lane <路>` 清掉再跑：
 
 ```powershell
-python tools/parallel_matrix.py --windows-redis-binary C:/tools/redis/redis-server.exe --artifacts C:/Users/Admin/openidea-test-results/parallel
+python tools/parallel_matrix.py --windows-redis-binary C:/tools/redis/redis-server.exe --artifacts C:/Users/Admin/CoroStack-test-results/parallel
 ```
 
 `--lane windows-mt` 之类只跑其中一路，可分给多个 subagent 各跑一路。临时目录前缀带偏移（`oi-regression-p<偏移>-`），每路清理进程只匹配自己那份工作目录和自己的前缀，不要动别的路。每份各自编译、测试，单线程和多线程用各自的构建目录，不把目录改回去重编，也不碰主工作目录的 `deploy/bin`。
@@ -173,15 +173,15 @@ python tools/build.py
 python tools/build.py --mode st
 ```
 
-Windows 多线程用 `build-win`、单线程用 `build-win-st`，使用 Visual Studio 17 2022、x64、Release。Linux 多线程用 `$HOME/openidea-build-gcc13`、单线程用 `$HOME/openidea-build-gcc13-st`，使用 gcc-13。`--build-dir` 显式指定时直接使用指定目录；`--mode st` 只把 ipcclient/ipcserver 编成单线程，不会自动编回多线程。产物仍由最外层 `CMakeLists.txt` 放到 `deploy/bin`。
+Windows 多线程用 `build-win`、单线程用 `build-win-st`，使用 Visual Studio 17 2022、x64、Release。Linux 多线程用 `$HOME/CoroStack-build-gcc13`、单线程用 `$HOME/CoroStack-build-gcc13-st`，使用 gcc-13。`build.py --build-dir` 显式指定时直接使用指定目录，调用方应为两种模式指定不同目录；`--mode st` 同时将 ipcclient、ipcserver 和 webclient 编成单线程，不会自动编回多线程。Linux 产物在 `deploy/bin`，Windows Release 产物在 `deploy/bin/Release`。
 
 WSL 的 clang 严格编译使用独立目录，分别配置单线程和多线程并构建全部目标：
 
 ```sh
-cmake -S . -B "$HOME/openidea-build-clang" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DOI_IPC_SINGLE_THREAD=ON
-cmake --build "$HOME/openidea-build-clang" --parallel
-cmake -S . -B "$HOME/openidea-build-clang" -DOI_IPC_SINGLE_THREAD=OFF
-cmake --build "$HOME/openidea-build-clang" --parallel
+cmake -S . -B "$HOME/CoroStack-build-clang-st" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DOI_IPC_SINGLE_THREAD=ON -DOI_WEBCLIENT_SINGLE_THREAD=ON
+cmake --build "$HOME/CoroStack-build-clang-st" --parallel
+cmake -S . -B "$HOME/CoroStack-build-clang" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang -DOI_IPC_SINGLE_THREAD=OFF -DOI_WEBCLIENT_SINGLE_THREAD=OFF
+cmake --build "$HOME/CoroStack-build-clang" --parallel
 ```
 
 ## 3.1 推荐的一键矩阵
@@ -220,18 +220,18 @@ python tools/test_matrix.py --redis-binary C:/tools/redis/redis-server.exe --bui
 只跑 Linux，在 WSL：
 
 ```sh
-python3 tools/test_matrix.py --build-dir "$HOME/openidea-build-gcc13" --asan --clock-faults
+python3 tools/test_matrix.py --build-dir "$HOME/CoroStack-build-gcc13" --asan --clock-faults
 ```
 
 自定义路径示例：
 
 ```powershell
-python tools/test_matrix.py --platform both --wsl-user root --linux-build-dir /root/openidea-build-gcc13 --redis-binary /usr/local/bin/redis-server --windows-redis-binary C:/tools/redis/redis-server.exe --artifacts C:/Users/Admin/openidea-test-results/manual-run
+python tools/test_matrix.py --platform both --wsl-user root --linux-build-dir /root/CoroStack-build-gcc13 --redis-binary /usr/local/bin/redis-server --windows-redis-binary C:/tools/redis/redis-server.exe --artifacts C:/Users/Admin/CoroStack-test-results/manual-run
 ```
 
-矩阵脚本会：记录源码身份 → 在多线程目录配置并编译 → 跑全部用例 → 在同级的单线程目录（目录名加 `-st`）配置并编译 → 跑同样用例 → 可选扩展测试。不把任一目录改回另一种线程模式。任何一步失败，最终退出码非零。平台间串行运行。
+矩阵脚本会：记录源码身份 → 在多线程目录配置并编译 → 跑全部用例 → 在同级的单线程目录（目录名加 `-st`）配置并编译 → 跑同样用例 → 可选扩展测试。`test_matrix.py --build-dir` 是多线程的基路径，单线程自动在其目录名后加 `-st`；这与 `build.py --build-dir` 原样使用指定目录不同。不把任一目录改回另一种线程模式。任何一步失败，最终退出码非零。平台间串行运行。
 
-Linux 的 `--asan` 按 `--mode` 对应的构建目录和线程模式执行；`--mode all` 分别检查 MT 和 ST。原生 Windows 不支持 `--asan`、`--clock-faults`，传入会报参数错误；`--platform both` 可将这两个选项传给 Linux 路。默认结果在用户目录 `openidea-test-results/<时间>/`，支持 `--artifacts`。不要将批量日志数据提交进 Git。
+Linux 的 `--asan` 按 `--mode` 对应的构建目录和线程模式执行；`--mode all` 分别检查 MT 和 ST。原生 Windows 不支持 `--asan`、`--clock-faults`，传入会报参数错误；`--platform both` 可将这两个选项传给 Linux 路。默认结果在用户目录 `CoroStack-test-results/<时间>/`，支持 `--artifacts`。不要将批量日志数据提交进 Git。
 
 ## 4. 单项复现与断言
 
@@ -266,7 +266,7 @@ python3 tools/run_regressions.py --case hold --expect-thread mt --redis-timeline
 Windows 原生直接运行时，要选择带 exe 的 Release 目录：
 
 ```powershell
-python tools/run_regressions.py --case all --expect-thread mt --bin-dir deploy/bin/Release --redis-binary C:/tools/redis/redis-server.exe --artifacts C:/Users/Admin/openidea-test-results/direct
+python tools/run_regressions.py --case all --expect-thread mt --bin-dir deploy/bin/Release --redis-binary C:/tools/redis/redis-server.exe --artifacts C:/Users/Admin/CoroStack-test-results/direct
 ```
 
 Windows 的日志故障测试和跨日测试要求产物以 `-DOI_ENABLE_TEST_HOOKS=ON` 构建；矩阵默认 Windows 全部开启，Linux 的 `all` 和 `log-rotation` 开启、其他定向项关闭。`--define OI_ENABLE_TEST_HOOKS=ON|OFF` 显式覆盖默认值，生产构建默认关闭。回归夹具直接对实际运行的 `ipcclient` 和 `logd` 执行 `--test-hooks` 查询，而不是依赖 configure 时生成的标记文件：退出码 40 表示关闭，41 表示启用，其他退出码视为查询失败；标准输出仅供诊断。`blocking-wake` 在 ipcclient 启用钩子且为单线程时要求所有 trace 行，关闭钩子或多线程时不要求分段。更改构建选项后须完整构建再运行。
@@ -299,7 +299,7 @@ Windows 原生进程在隐藏控制台启动，通过专用控制台中断辅助
 ```sh
 python3 tools/test_field_names.py
 python3 tools/format_cpp.py --check --clang-format /path/to/clang-format-18.1.8
-/path/to/python-with-libclang tools/check_field_names.py --build-dir "$HOME/openidea-build-gcc13" --jobs 4
+/path/to/python-with-libclang tools/check_field_names.py --build-dir "$HOME/CoroStack-build-gcc13" --jobs 4
 git diff --check
 ```
 
@@ -331,14 +331,14 @@ git diff --check
 范本：
 
 ````text
-你在 Windows 宿主上为仓库 F:\openidea2 跑回归矩阵的其中一路：**<LANE>**（端口偏移 <OFFSET>）。另外三路（<OTHERS>）正由别的 agent 同时跑，绝不能杀或动它们的进程和目录。WSL 里用户自己的 Redis 在 6379，绝不能杀。只跑测试和报告，不要改仓库任何文件，不要 git commit/push。用中文回报。
+你在 Windows 宿主的仓库根目录下跑回归矩阵的其中一路：**<LANE>**（端口偏移 <OFFSET>）。另外三路（<OTHERS>）正由别的 agent 同时跑，绝不能杀或动它们的进程和目录。WSL 里用户自己的 Redis 在 6379，绝不能杀。只跑测试和报告，不要改仓库任何文件，不要 git commit/push。用中文回报。
 
 ## 清理（开始前和结束后各做一次，只清自己这一路）
-在 F:\openidea2 下执行 python tools/kill_test_procs.py --lane <LANE>，退出码非 0 表示还有残留，把输出报上来。
+在仓库根目录下执行 python tools/kill_test_procs.py --lane <LANE>，退出码非 0 表示还有残留，把输出报上来。
 不要自己另写清理命令，不要按进程名杀任何东西（系统有个叫 Registry 的进程不能碰），不要 pkill redis-server，不要执行 wsl --shutdown。
 
 ## 运行
-在 F:\openidea2 下用 Shell 把下面这一条命令放后台跑（可能 30-60 分钟）。等待只用 AwaitShell 匹配 `^(PASS|FAIL) <LANE> seconds=`，不要自己拼后台脚本或等待文件，不要中途打断或重启。
+在仓库根目录下用 Shell 把下面这一条命令放后台跑（可能 30-60 分钟）。等待只用 AwaitShell 匹配 `^(PASS|FAIL) <LANE> seconds=`，不要自己拼后台脚本或等待文件，不要中途打断或重启。
 python tools/parallel_matrix.py --lane <LANE> --jobs 4 --windows-redis-binary <WINDOWS_REDIS> --artifacts <ARTIFACTS>/par-<LANE>
 Linux 两路（linux-mt、linux-st）改跑：
 python tools/parallel_matrix.py --lane <LANE> --jobs 4 --windows-redis-binary <WINDOWS_REDIS> --artifacts <ARTIFACTS>/par-<LANE> --mysqld /usr/sbin/mysqld

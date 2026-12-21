@@ -18,6 +18,7 @@ class TCP_Channel : public NetChannel
 	void DataIn() override;
 	void DataOut() override;
 	//virtual bool TryClose();	//使用基类实现
+	// Use the base class implementation of TryClose().
 };
 }
 }

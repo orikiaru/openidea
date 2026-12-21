@@ -125,7 +125,8 @@ def RelativePath(sPath: str) -> str | None:
     if not sPath:
         return None
     if os.name == "nt":
-        # Git Bash 写法 /e/openidea/... 换成盘符路径
+        # 将 Git Bash 路径 /e/CoroStack/... 转为 Windows 盘符路径。
+        # Convert a Git Bash path such as /e/CoroStack/... to a Windows drive path.
         sPath = MSYS_DRIVE.sub(lambda stMatch: stMatch.group(1) + ":/", sPath)
     stPath = Path(sPath)
     if not stPath.is_absolute():

@@ -11,12 +11,14 @@ class LogManager : public ::OI::Timer::BaseTimer
 {
 	DECLARE_SINGLETON(LogManager)
 	LogManager() = default;
-	//12:09:08 service_type-service_id:
+	// 日志前缀示例：12:09:08 service_type-service_id:
+	// Sample log prefix: 12:09:08 service_type-service_id:
 	enum
 	{
 		LOG_TITLE_BUFF_SIZE = 128,
 	};
 	//上一次创建log文件的时间戳,跨天重新建立
+	// Last log file creation time. Open a new file when the date changes.
 	struct tm m_stLastCalendarTime;
 	time_t m_iLastTimestamp;
 
@@ -24,6 +26,7 @@ class LogManager : public ::OI::Timer::BaseTimer
 	std::string m_sLogTitle;
 
 	//日志lv对应的文件和缓存包装
+	// Per-severity file and buffer wrapper.
 	typedef std::map<LOG_LEVEL, LogFileInstance*> LogFileMap;
 	LogFileMap m_mLogFileMap;
 	::OI::Thread::Mutex m_stBacklogLocker;
@@ -50,12 +53,15 @@ class LogManager : public ::OI::Timer::BaseTimer
 	}
 	int32_t Init();
 	// StartWork 返回后调用。join 各级写线程，返回时日志都已落盘。
+	// Call after StartWork returns. Join the writers for all severity levels and wait for the log records to reach disk.
 	void Stop();
 
 	// 满时不消费正文；网络会话登记恢复，本地调用返回 OI_ERR_BUSY。
+	// Leave the body unconsumed when full. Network sessions register for resumption and local calls return OI_ERR_BUSY.
 	int32_t WriteLog(LOG_LEVEL iLevel, const char* pText, size_t iLength,
 	    LogServerSession* pSession = nullptr);
 	// poll 单次解析达到预算，保留下一帧并排到等待队列尾部。
+	// On reaching the per-poll parsing budget, retain the next frame and move to the back of the wait queue.
 	int32_t DeferWrite(LogServerSession* pSession, size_t iLength);
 
   private:

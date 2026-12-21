@@ -8,6 +8,7 @@
 namespace OI::Db
 {
 // 表名由调用方给，拼进 SQL 前只认字母、数字、下划线，最长 64。
+// Accept only letters, digits and underscores in caller-supplied table names, up to 64 characters.
 inline bool ValidTableName(const std::string& sTable)
 {
 	if (sTable.empty() || sTable.size() > 64)

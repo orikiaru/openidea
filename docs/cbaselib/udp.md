@@ -7,10 +7,10 @@
 | 用途 | 声明 |
 | --- | --- |
 | 绑定本端口并开始收 | [`StartServer` / `StartClient`](../../cbaselib/net/inc/oi_session_manager.h) |
-| 按字面地址换成 sid | [`OpenPeer`](../../cbaselib/net/inc/oi_session_manager.h#L151) |
-| 这条会话的对端 | [`GetPeerAddr`](../../cbaselib/net/inc/oi_session_manager.h#L153) |
-| 实际绑上的本端端口 | [`LocalPort`](../../cbaselib/net/inc/oi_session_manager.h#L149) |
-| 发出一包 | [`SendBytes`](../../cbaselib/net/inc/oi_session_manager.h#L184) |
+| 按字面地址换成 sid | [`OpenPeer`](../../cbaselib/net/inc/oi_session_manager.h#L167) |
+| 这条会话的对端 | [`GetPeerAddr`](../../cbaselib/net/inc/oi_session_manager.h#L170) |
+| 实际绑上的本端端口 | [`LocalPort`](../../cbaselib/net/inc/oi_session_manager.h#L164) |
+| 发出一包 | [`SendBytes`](../../cbaselib/net/inc/oi_session_manager.h#L207) |
 
 ```toml
 [IpcUdp]
@@ -28,7 +28,7 @@ if (iCode != OI_OK)
 }
 ```
 
-> **注意：** `StartServer` 和 `StartClient` 都只绑定配置的本端地址和端口，不指定远端；`co_await StartClient()` 可等待绑定结果。主动发送之前，先启动，再用 `OpenPeer` 显式指定对端并取得 sid。端口写 `"0"` 时用 [`LocalPort`](../../cbaselib/net/inc/oi_session_manager.h#L149) 取系统分配的端口。
+> **注意：** `StartServer` 和 `StartClient` 都只绑定配置的本端地址和端口，不指定远端；`co_await StartClient()` 可等待绑定结果。主动发送之前，先启动，再用 `OpenPeer` 显式指定对端并取得 sid。端口写 `"0"` 时用 [`LocalPort`](../../cbaselib/net/inc/oi_session_manager.h#L164) 取系统分配的端口。
 
 > **注意：** `OpenPeer` 只认 IPv4/IPv6 字面地址，不解析域名。地址不对返回 `OI_ERR_INVALID_ARGUMENT`，还没启动返回 `OI_ERR_CONNECT`；失败时不修改输出会话号。
 

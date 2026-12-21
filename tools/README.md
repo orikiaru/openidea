@@ -4,7 +4,7 @@
 
 远程 Linux 源码同步只用 `python tools/sync_linux_remote.py --role mt|st|all`（读 `.local/linux-hosts.json`），不要手写 tar/scp。单测：`python tools/test_sync_linux_remote.py`。
 
-只编译用 `python tools/build.py`（`--mode mt|st`，默认吃满逻辑核），不要手写 cmake。单测：`python tools/test_build.py`。
+只编译用 `python tools/build.py`（`--mode mt|st`，默认吃满逻辑核），不要手写 cmake。默认两种模式使用独立目录；显式 `--build-dir` 原样使用，应为两种模式分别指定目录。`test_matrix.py --build-dir` 则作为多线程基路径，单线程自动加 `-st`。单测：`python tools/test_build.py`。
 
 规范路由用 `python tools/agent_route.py`，唯一索引是 `.agents/rules/index.toml`：`--write` 重新生成 AGENTS.md「关键词对上文档」表，`--check` 校验索引并核对表是否同步，`hook` 是 `.claude/settings.json` 配的 Claude Code hook 入口（从 stdin 读事件，出错放行，`OI_ROUTE_OFF=1` 关闭）。单测：`python tools/test_agent_route.py`。矩阵会自动执行单测和 `--check`；需要 Python 3.11+ 或 tomli，缺少时两者打印「跳过」并返回 0。
 
@@ -12,7 +12,7 @@
 
 ## 回归脚本结构
 
-入口仍是 `python tools/run_regressions.py --case all`，它只做 `-O` 拒绝（stderr 含 “requires assertions”）、保留 docstring、re-export 测试用到的名字并转调；驱动和用例拆在 `tools/regression/`：
+入口是 `python tools/run_regressions.py --case all --expect-thread mt`（单线程用 `st`），它只做 `-O` 拒绝（stderr 含 “requires assertions”）、保留 docstring、re-export 测试用到的名字并转调；驱动和用例拆在 `tools/regression/`：
 
 - `ports.py`：端口常量、`--port-offset` 平移和 `preflight_ports`。常量会被 `apply_port_offset` 重新绑定，其他模块一律通过 `ports.<名字>` 读取，不要 `from ... import REDIS_PORT` 取快照。
 - `probes.py`：断言和磁盘/日志探针（`check_echo`、`check_admission_rounds`、`check_hold_timer`、`check_hold_blocking`、`disk_failure`、`bytes_on_disk` 等）。
@@ -30,21 +30,22 @@
 在 WSL 中执行，复用 `ipcclient` 的四个测试入口。每个用例创建自己的临时配置和日志目录，退出时清理本次进程和目录。已有端口被占用时直接报错，不终止其他进程。日志超过 2GiB 立即失败，Redis 内存上限为 1536MiB。
 
 ```sh
-cmake -S /mnt/e/openidea -B ~/openidea-build-gcc13 -DOI_IPC_SINGLE_THREAD=OFF
-cmake --build ~/openidea-build-gcc13 -j8
-python3 /mnt/e/openidea/tools/run_regressions.py --case all
+python3 tools/build.py --mode mt --jobs 8 --define OI_ENABLE_TEST_HOOKS=ON
+python3 tools/run_regressions.py --case all --expect-thread mt
+python3 tools/build.py --mode st --jobs 8 --define OI_ENABLE_TEST_HOOKS=ON
+python3 tools/run_regressions.py --case all --expect-thread st
 ```
 
-把 `OI_IPC_SINGLE_THREAD` 改成 `ON`，重新编译并执行相同用例，即为单线程客户端和回声服务端。日志服固定多线程，Redis 代理固定单线程。测完恢复为 `OFF` 并重新编译。
+两种模式使用各自的构建目录，构建工具同时切换 ipcclient、ipcserver 和 webclient。`all` 的日志故障等场景需要上面开启的测试钩子；默认构建关闭钩子。Linux 产物在 `deploy/bin`，每次构建后再运行对应模式；Windows Release 产物在 `deploy/bin/Release`，直接运行时须指定 `--bin-dir deploy/bin/Release`。日志服固定多线程，Redis 代理固定单线程。
 
-`all` 运行已注册且不在定向列表中的 26 项，具体清单见 [测试规程](../docs/testing.md)。各项也可通过 `--case 名称` 单独执行；可选 `test-` 前缀，例如 `test-log-rotation` 与 `log-rotation` 等价。Redis 完整性测试还覆盖 poll 线程同步调用的拒绝、连接状态命令的拒绝和断开后的重连。
+`all` 运行已注册且不在定向列表中的 28 项，具体清单见 [测试规程](../docs/testing.md)。各项也可通过 `--case 名称` 单独执行；可选 `test-` 前缀，例如 `test-log-rotation` 与 `log-rotation` 等价。Redis 完整性测试还覆盖 poll 线程同步调用的拒绝、连接状态命令的拒绝和断开后的重连。
 
 校时故障使用进程内拦截，不需要 root，也不改变机器时间。启动两秒后模拟墙上时间前进一天或回拨一小时，仍通过 TestHold 核对延时、RPC 和 Redis 的超时与迟到回包。
 
 ```sh
-gcc-13 -shared -fPIC /mnt/e/openidea/tools/clock_fault.c -o /tmp/oi-clock-fault.so
-python3 /mnt/e/openidea/tools/run_regressions.py --case clock-forward --clock-fault-so /tmp/oi-clock-fault.so
-python3 /mnt/e/openidea/tools/run_regressions.py --case clock-back --clock-fault-so /tmp/oi-clock-fault.so
+gcc-13 -shared -fPIC /mnt/e/CoroStack/tools/clock_fault.c -o /tmp/oi-clock-fault.so
+python3 /mnt/e/CoroStack/tools/run_regressions.py --case clock-forward --clock-fault-so /tmp/oi-clock-fault.so
+python3 /mnt/e/CoroStack/tools/run_regressions.py --case clock-back --clock-fault-so /tmp/oi-clock-fault.so
 ```
 
 Redis 默认程序位置为 `/usr/local/bin/redis-server`，可通过 `--redis-binary` 指定。`--bin-dir` 可指定另一套已编译的模块。脚本失败会输出本次进程的末尾日志；所有测试进程都在 finally 中清理。
@@ -73,7 +74,7 @@ Hold 同时验证连接前原始发送缓存不得超过连接的发送额度，
 
 字段命名改造后，`--case all` 还包含 `registry` 和 `web`：前者启动独立、限制 1536MiB 的 Redis 与注册服务，将客户端直连后备端口故意改错，验证服务发现和百万次回声；后者使用现有 webserver/webclient 验证 HTTP 查询、JSON、生成协议和二进制 body。均使用临时配置、自动停进程并清理目录。
 
-协议字段规则检查：`python3 tools/test_field_names.py`。C++ 类成员、普通函数参数和局部变量命名检查使用 libclang，先在独立 Python 虚拟环境 `pip install libclang`，再运行 `python tools/check_field_names.py --build-dir ~/openidea-build-gcc13`。扫描编译数据库中的自有 C++ 单元，包含单、多线程库；第三方和系统兼容头排除。编译错误也会导致检查失败，不能带错跳过。
+协议字段规则检查：`python3 tools/test_field_names.py`。C++ 类成员、普通函数参数和局部变量命名检查使用 libclang，先在独立 Python 虚拟环境 `pip install libclang`，再运行 `python tools/check_field_names.py --build-dir ~/CoroStack-build-gcc13`。扫描编译数据库中的自有 C++ 单元，包含单、多线程库；第三方和系统兼容头排除。编译错误也会导致检查失败，不能带错跳过。
 
 类的私有成员使用 `m_` + 类型前缀，普通参数使用类型前缀和 `Param` 后缀，局部变量按类型命名并避免遮蔽成员。结构体成员保持现状；生成协议代码的参数和局部变量不参与改名，第三方代码排除。
 

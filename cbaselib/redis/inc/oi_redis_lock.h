@@ -10,8 +10,8 @@ struct RedisLockLease;
 struct RedisLockOptions
 {
 	int32_t iRenewMilliseconds = 1000;
-	int32_t iLeaseMilliseconds = 0;    // 0 使用续期间隔的三倍。
-	uint32_t iMaxHoldMilliseconds = 0; // 0 允许持续续租。
+	int32_t iLeaseMilliseconds = 0;    // 0 使用续期间隔的三倍。 / Zero uses three renewal intervals.
+	uint32_t iMaxHoldMilliseconds = 0; // 0 允许持续续租。 / Zero permits indefinite renewal.
 
 	int64_t LeaseMilliseconds() const noexcept
 	{
@@ -26,6 +26,7 @@ struct RedisLockOptions
 };
 
 // 栈上持有或由业务共享同一个 Guard；最后一个持有者析构时释放租约。
+// Keep a Guard on the stack or share it. Destroying the last owner releases the lease.
 class RedisLock
 {
 	using Lease = RedisLockLease;
@@ -43,6 +44,7 @@ class RedisLock
 	RedisLock(const RedisLock&) = delete;
 	RedisLock& operator=(const RedisLock&) = delete;
 	// 0 只试一次；正数限制等待时间。只有确认别人占用时才重试。
+	// Zero tries once. Positive values bound the wait. Retry only after confirming another owner holds the lease.
 	Coro::TaskResult<int32_t> TryAcquire(uint32_t iTimeoutMilliseconds = 0);
 	int32_t LeaseStatus() const noexcept;
 	Coro::TaskResult<int32_t> Release();

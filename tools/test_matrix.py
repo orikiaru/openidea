@@ -163,7 +163,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", choices=("native", "both"), default="native")
     parser.add_argument("--build-dir", type=Path)
-    parser.add_argument("--linux-build-dir", default="/root/openidea-build-gcc13")
+    parser.add_argument("--linux-build-dir", default="/root/CoroStack-build-gcc13")
     parser.add_argument("--cmake")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--redis-binary", help="default: redis-server on PATH")
@@ -192,7 +192,7 @@ def main():
     if any("=" not in item for item in args.define):
         parser.error("--define expects NAME=VALUE")
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    output = (args.artifacts or Path.home() / "openidea-test-results" / stamp).resolve()
+    output = (args.artifacts or Path.home() / "CoroStack-test-results" / stamp).resolve()
     output.mkdir(parents=True, exist_ok=True)
     # Invalidate an earlier successful run before any fallible setup.
     summary = {"passed": False, "artifacts": str(output)}

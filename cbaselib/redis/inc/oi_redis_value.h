@@ -22,6 +22,7 @@ struct RedisScored
 };
 
 // 单 key 的一页扫描结果；游标为 0 表示本轮结束，COUNT 仅是服务端工作量提示。
+// One scan page for a single key. Cursor 0 ends the scan. COUNT only hints at server effort.
 template <typename T>
 struct RedisScanPage
 {
@@ -171,6 +172,7 @@ Arguments ScoredMembers(const std::string& sKey, const std::vector<RedisScored<T
 }
 
 // Decode 只写临时对象，整份回复成功后才提交到应用输出。
+// Decode into temporaries and commit to application output only when the entire reply succeeds.
 template <typename T>
 int32_t Decode(const redisReply& stReply, T& stOutput)
 {
@@ -234,6 +236,7 @@ int32_t Decode(const redisReply& stReply, T& stOutput)
 	return OI_OK;
 }
 // bool 不能用 std::in_range；整数回执只接受 Redis 的 0/1。
+// std::in_range does not support bool. Accept only 0 and 1 for Redis integer replies.
 inline int32_t Decode(const redisReply& stReply, bool& bOutput)
 {
 	if (stReply.type == REDIS_REPLY_NIL)

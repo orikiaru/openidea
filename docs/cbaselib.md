@@ -1,5 +1,7 @@
 # 基础库
 
+简体中文 | [English](cbaselib.en.md)
+
 `cbaselib` 编成两套静态库。多线程是 `base_m_static`、`net_m_static`、`proto_m_static`、`timer_m_static`、`logger_m_static`、`redis_m_static`、`http_m_static`。单线程是不带 `_m_` 的同名库，编译时定义 `_SINGLE_THREAD_`。
 
 `_SINGLE_THREAD_` 下 `Mutex` 和 `SpinLock` 的加锁是空操作。多线程的 `Mutex` 是 `std::recursive_mutex`。
@@ -12,19 +14,19 @@
 | --- | --- | --- |
 | 类图 | [框架类图](class-diagram.md) | 继承树、组合和索引 |
 | 工程 | [工程](cbaselib/project.md) | [`framework.cmake`](../framework.cmake#L1) |
-| 进程启动 | [进程](cbaselib/process.md) | [`StartFramework`](../cbaselib/base/inc/oi_app.h#L9) |
-| 协程 | [协程](cbaselib/coro.md) | [`StartTask`](../cbaselib/base/inc/oi_coro.h#L699) |
-| 请求回包 | [RPC](cbaselib/rpc.md) | [`RpcCall`](../cbaselib/proto/inc/oi_rpc_coro.h#L720) |
-| 单向消息 | [单向消息](cbaselib/notify.md) | [`Notify`](../cbaselib/proto/inc/oi_rpc_session_manager.h#L76) |
-| UDP | [UDP](cbaselib/udp.md) | [`OpenPeer`](../cbaselib/net/inc/oi_session_manager.h#L151) |
-| Redis | [Redis](cbaselib/redis.md) | [`RedisGet`](../cbaselib/redis/inc/oi_redis_string.h#L11) |
+| 进程启动 | [进程](cbaselib/process.md) | [`StartFramework`](../cbaselib/base/inc/oi_app.h#L17) |
+| 协程 | [协程](cbaselib/coro.md) | [`StartTask`](../cbaselib/base/inc/oi_coro.h#L784) |
+| 请求回包 | [RPC](cbaselib/rpc.md) | [`RpcCall`](../cbaselib/proto/inc/oi_rpc_coro.h#L617) |
+| 单向消息 | [单向消息](cbaselib/notify.md) | [`Notify`](../cbaselib/proto/inc/oi_rpc_session_manager.h#L186) |
+| UDP | [UDP](cbaselib/udp.md) | [`OpenPeer`](../cbaselib/net/inc/oi_session_manager.h#L167) |
+| Redis | [Redis](cbaselib/redis.md) | [`RedisGet`](../cbaselib/redis/inc/oi_redis_string.h#L12) |
 | 数据库 | [数据库](database.md) | 连接池、参数绑定与事务 |
-| HTTP 客户端 | [HTTP](cbaselib/http.md) | [`Client::Get`](../cbaselib/http/inc/oi_http.h#L80) |
+| HTTP 客户端 | [HTTP](cbaselib/http.md) | [`Client::Get`](../cbaselib/http/inc/oi_http.h#L84) |
 | HTTP 服务端 | [HTTP 中间件](module.md#http-中间件) | `ServerManager::Register` |
 | WebSocket 服务端 | [WebSocket 服务端](module.md#websocket-服务端) | `ServerManager::RegisterWebSocket` |
-| 时间 | [时间](cbaselib/time.md) | [`AddTimer`](../cbaselib/timer/inc/oi_timer_manager.h#L95) |
-| 服务名 | [服务注册](cbaselib/registry.md) | [`Lookup`](../cbaselib/proto/inc/oi_registry_client.h#L31) |
-| 锁 | [锁](cbaselib/lock.md) | [`Mutex`](../cbaselib/base/inc/oi_lock.h#L120) |
+| 时间 | [时间](cbaselib/time.md) | [`AddTimer`](../cbaselib/timer/inc/oi_timer_manager.h#L132) |
+| 服务名 | [服务注册](cbaselib/registry.md) | [`Lookup`](../cbaselib/proto/inc/oi_registry_client.h#L38) |
+| 锁 | [锁](cbaselib/lock.md) | [`Mutex`](../cbaselib/base/inc/oi_lock.h#L188) |
 
 ## 目录
 

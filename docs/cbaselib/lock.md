@@ -7,10 +7,10 @@
 | 用途 | 声明 |
 | --- | --- |
 | 这一组锁的说明 | [`oi_lock.h`](../../cbaselib/base/inc/oi_lock.h#L15) |
-| 互斥 | [`Mutex`](../../cbaselib/base/inc/oi_lock.h#L120) |
-| 条件等待 | [`MutexCond`](../../cbaselib/base/inc/oi_lock.h#L153) |
+| 互斥 | [`Mutex`](../../cbaselib/base/inc/oi_lock.h#L188) |
+| 条件等待 | [`MutexCond`](../../cbaselib/base/inc/oi_lock.h#L224) |
 | 真实跨线程互斥、守卫和等待 | `NativeMutex`、`NativeMutexGuard`、`NativeMutexCond` |
-| 互斥的守卫 | [`MutexGuard`](../../cbaselib/base/inc/oi_lock.h#L203) |
+| 互斥的守卫 | [`MutexGuard`](../../cbaselib/base/inc/oi_lock.h#L285) |
 
 ```cpp
 ::OI::Thread::MutexGuard stLock(m_stMutex);

@@ -16,6 +16,7 @@
 namespace OI::Db
 {
 // 数值列按 MySQL 以文本取回的十进制写回。空文本、空白、正号和尾随字符都拒绝。
+// Write numeric columns back using MySQL's decimal text. Reject empty values, whitespace, leading plus signs and trailing characters.
 template <typename T>
 bool FromDbInteger(const std::string& sBytes, T& stOutput)
 {
@@ -98,6 +99,7 @@ bool FromDbReal(const std::string& sBytes, T& stOutput)
 	if constexpr (std::is_same_v<T, float>)
 	{
 		// 保留旧接口对极小有限 double 舍入到带符号零的行为。
+		// Preserve the legacy rounding of tiny finite doubles to signed zero.
 		if (stParsed.ec == std::errc::result_out_of_range)
 		{
 			double dTiny = 0;
@@ -135,6 +137,8 @@ inline bool FromDbText(const std::string& sBytes, ::OI::Base::Bytes& stOutput)
 
 // 头一层的 vector、map、rpcdata 不拆列。blob 是这条值自己的 PB：序号固定为 0。
 // 所有类型均为一条完整字段，空容器也带数量头。
+// Store each top-level vector, map or rpcdata in one column as a PB blob with field number 0.
+// Every value encodes a complete field, including a count header for empty containers.
 template <typename T>
 std::string ToDbBlob(const T& stValue)
 {
@@ -177,6 +181,8 @@ bool FromDbBlob(const std::string& sBytes, T& stOutput)
 
 // 头一层字段按类型绑定：整数、bool 绑成 int64_t / uint64_t，浮点绑成 double，
 // string 和 Bytes 原样，vector、map、rpcdata 收成 PB blob。
+// Bind top-level integers and booleans as int64_t or uint64_t and floating-point values as double.
+// Keep string and Bytes unchanged and encode vectors, maps and rpcdata as PB blobs.
 template <typename M>
 Parameter EncodeDbValue(const M& stValue)
 {
@@ -268,6 +274,7 @@ Parameter EncodeDbValue(const std::optional<T>& stValue)
 	return EncodeDbValue(*stValue);
 }
 
+// 只读结果的别名独立于表元数据和 RPC 线上格式。
 // Read-only result aliases are independent of table metadata and the RPC wire format.
 template <typename C>
 class RowMapping
@@ -360,6 +367,8 @@ OI::Coro::TaskResult<int32_t> Client::QueryRows(BoundSql stSql, RowMapping<C> st
 
 // 建表时的默认列类型，和 EncodeDbValue 的绑定对应。string、Bytes 按字节存，
 // vector、map、rpcdata 的 PB blob 也是 LONGBLOB；要别的类型由协议写 [dbtype]。
+// Default column types match EncodeDbValue bindings. Store string and Bytes as raw bytes.
+// PB blobs for vectors, maps and rpcdata also use LONGBLOB. Override with [dbtype] in the protocol.
 template <typename M>
 constexpr const char* DefaultSqlType()
 {
@@ -399,6 +408,7 @@ constexpr const char* DefaultSqlType()
 }
 
 // 同一行的字段使用统一描述，遍历不再展开异构 tuple。
+// Use one descriptor format for all fields of a row to avoid expanding heterogeneous tuples during traversal.
 template <typename C>
 struct Field
 {
@@ -433,6 +443,7 @@ constexpr size_t FieldCount()
 }
 
 // Insert 和 Upsert 把自增字段的零值绑成 SQL NULL，显式 ID 保留原始整型精度。
+// Insert and Upsert bind zero in an auto-increment field as SQL NULL. Explicit IDs retain their full integer precision.
 inline Parameter InsertParameter(Parameter stValue, bool bAutoIncrement)
 {
 	if (bAutoIncrement && ((stValue.is_signed() && stValue.iSigned == 0) || (stValue.is_unsigned() && stValue.iUnsigned == 0)))
@@ -452,6 +463,7 @@ void AppendRowParameters(const C& stRow, std::vector<Parameter>& vParameters)
 }
 
 // 未知列跳过；已知列重复、NULL 或解码失败时保持原对象。
+// Skip unknown columns. Preserve the object on duplicate known columns, NULL or decoding errors.
 template <typename C>
 bool FromRow(C& stRow, const std::vector<std::string>& vColumns, const std::vector<std::optional<std::string>>& vRow)
 {
@@ -483,6 +495,7 @@ bool FromRow(C& stRow, const std::vector<std::string>& vColumns, const std::vect
 }
 
 // 整份结果按列名读成数组。任一行列数不对、重复列、NULL 或解码失败时返回 OI_ERR_DECODE，vRows 不变。
+// Decode all rows by column name. Wrong column counts, duplicate columns, NULL or decoding errors return OI_ERR_DECODE and preserve vRows.
 template <typename C>
 int32_t FromRows(const Result& stResult, std::vector<C>& vRows)
 {
@@ -515,6 +528,7 @@ ParameterMap ToParameterMap(const C& stRow)
 }
 
 // 只更新提供的数据库列，全部成功后再提交。
+// Update only the supplied database columns and commit the changes after all succeed.
 template <typename C>
 bool FromCellMap(C& stRow, const CellMap& mCells)
 {
@@ -532,6 +546,7 @@ bool FromCellMap(C& stRow, const CellMap& mCells)
 }
 
 // 单行单列结果按数据库字段规则解码，失败时保留调用方原值。
+// Decode a single cell using database field rules. Preserve the caller's value on failure.
 template <typename T>
 OI::Coro::TaskResult<int32_t> Client::ReadScalar(Client stClient, std::string sSql, std::vector<Parameter> vParameters, T& stValue, Error& stError)
 {
@@ -577,6 +592,7 @@ const char* ColumnOf(M C::*pMember)
 }
 
 // 按成员指针挑出的几列，顺序就是传入顺序。表名和其余 SQL 仍由调用方写。
+// Select columns in member-pointer order. The caller supplies the table name and remaining SQL.
 struct Picked
 {
 	std::vector<std::string> vColumns;
@@ -614,6 +630,9 @@ int32_t PickOne(const C& stRow, Picked& stPicked, M C::*pMember)
 // 例：Pick(stRow, stSet, &Row::sName) 和 Pick(stRow, stWhere, &Row::iId) 拼成
 // "UPDATE t SET " + stSet.sAssignments + " WHERE " + stWhere.sConditions，参数先 stSet 后 stWhere。
 // 任一成员不是数据库字段或重复时返回 OI_ERR_INVALID_ARGUMENT，stPicked 不变。
+// For example, combine Pick(stRow, stSet, &Row::sName) and Pick(stRow, stWhere, &Row::iId)
+// into an UPDATE with stSet.sAssignments and stWhere.sConditions. Bind stSet parameters before stWhere.
+// Return OI_ERR_INVALID_ARGUMENT for unmapped or duplicate members and leave stPicked unchanged.
 template <typename C, typename... M>
 int32_t Pick(const C& stRow, Picked& stPicked, M C::*... pMembers)
 {

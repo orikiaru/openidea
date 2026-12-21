@@ -8,9 +8,13 @@
 // 按标了 db 的 rpcdata 生成单表语句：建表、整行写入、按主键读、改、删。
 // 客户端执行常规单表操作；JOIN、跨表和 ALTER 可直接传 SQL。
 // 失败都返回 OI_ERR_INVALID_ARGUMENT，stBoundSql 不变。
+// Generate single-table statements for db-marked rpcdata, including creation, whole-row writes and primary-key reads, updates and deletes.
+// Use the client for routine single-table operations. JOIN, cross-table operations and ALTER can use SQL directly.
+// Failures return OI_ERR_INVALID_ARGUMENT and preserve stBoundSql.
 namespace OI::Db
 {
 // 一列的建表和写入信息，按 DbFields 的顺序。
+// Column definition and binding information in DbFields order.
 struct ColumnSpec
 {
 	std::string sName;
@@ -23,6 +27,7 @@ struct ColumnSpec
 };
 
 // 主键始终需要，部分更新只额外编码选中的列。
+// Always include primary keys. Partial updates encode only the selected additional columns.
 template <typename C>
 std::vector<ColumnSpec> DescribeRowValues(const C& stRow, bool bAllValues, const std::vector<std::string>& vPicked)
 {
@@ -61,6 +66,7 @@ bool DescribeStatementRow(const C& stRow, std::vector<ColumnSpec>& vColumns, boo
 }
 
 // 主键条件 "`a`=? AND `b`=?" 和对应参数。没有 [dbkey] 字段返回 false。
+// Primary-key predicate with its bound parameters. Return false if no field has [dbkey].
 inline bool KeyCondition(const std::vector<ColumnSpec>& vColumns, std::string& sCondition, std::vector<Parameter>& vParameters)
 {
 	std::string sResult;
@@ -96,6 +102,7 @@ inline const ColumnSpec* FindColumn(const std::vector<ColumnSpec>& vColumns, con
 }
 
 // CREATE TABLE IF NOT EXISTS，只有显式可空列接受 NULL。没有主键时失败。
+// CREATE TABLE IF NOT EXISTS allows NULL only on explicitly nullable columns. A primary key is required.
 template <typename C>
 int32_t BuildCreateTable(const std::string& sTable, BoundSql& stBoundSql)
 {
@@ -136,6 +143,7 @@ int32_t BuildCreateTable(const std::string& sTable, BoundSql& stBoundSql)
 }
 
 // INSERT 整行，主键冲突时由数据库报错。
+// Insert a complete row. The database reports primary-key conflicts.
 template <typename C>
 int32_t BuildInsert(const std::string& sTable, const C& stRow, BoundSql& stBoundSql)
 {
@@ -162,6 +170,7 @@ int32_t BuildInsert(const std::string& sTable, const C& stRow, BoundSql& stBound
 }
 
 // 整行写入，主键已存在时改写其余列。需要 [dbkey]。
+// Write a complete row, updating non-key columns when the key already exists. Requires [dbkey].
 template <typename C>
 int32_t BuildUpsert(const std::string& sTable, const C& stRow, BoundSql& stBoundSql)
 {
@@ -211,6 +220,7 @@ int32_t BuildUpsert(const std::string& sTable, const C& stRow, BoundSql& stBound
 }
 
 // 按 stRow 的主键读。不传成员读整行，传了只读这几列，读回按列名解码。
+// Read by the primary key in stRow. Select all columns by default or only the requested members. Decode by column name.
 template <typename C, typename... M>
 int32_t BuildSelectByKey(const std::string& sTable, const C& stRow, BoundSql& stBoundSql, M C::*... pMembers)
 {
@@ -316,6 +326,7 @@ int32_t BuildKeyUpdate(const std::string& sTable, const C& stRow, BoundSql& stBo
 }
 
 // 按主键写回。不指定成员时更新全部非主键字段。
+// Update by primary key. By default, update every non-key field.
 template <typename C, typename... M>
 int32_t BuildUpdateByKey(const std::string& sTable, const C& stRow, BoundSql& stBoundSql, M C::*... pMembers)
 {
@@ -335,6 +346,7 @@ int32_t BuildVersionedUpdate(const std::string& sTable, const C& stRow, BoundSql
 }
 
 // 按 stRow 的主键删。
+// Delete by the primary key in stRow.
 template <typename C>
 int32_t BuildDeleteByKey(const std::string& sTable, const C& stRow, BoundSql& stBoundSql)
 {
@@ -411,6 +423,7 @@ int32_t Client::ReadByKey(const Result& stResult, C& stRow)
 template <typename C>
 OI::Coro::TaskResult<int32_t> Client::CreateTable(const std::string& sTable, Error& stError) const
 {
+	// MySQL 的 DDL 会隐式提交当前事务。
 	// MySQL DDL implicitly commits an active transaction.
 	if (!m_pState)
 	{

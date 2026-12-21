@@ -1,5 +1,7 @@
 # 模块和协议
 
+简体中文 | [English](module.en.md)
+
 生成输入在 `modules/protoconfig`。协议和模块都是 `.proto` 文本，不是 XML。`db.proto`、`json.proto`、`rpc.proto` 写在根目录 `CMakeLists.txt` 的 `OI_PROTO_FILES` 里，按这个顺序读入。
 
 | 文件 | 作用 |
@@ -91,7 +93,7 @@ rpcdata Role db {
 
 协议导出时，每张物理表生成独立的 `module/mysql_script/<表名>.sql`；框架数据定义放在该目录的 `framework/` 子目录。脚本携带逐版历史，导入前先选择目标库；操作示例见 [数据库客户端](database.md#协议索引与逐表-sql)。目标为 MySQL 8，执行账号需要会话临时表权限，普通业务不需要例程权限。新增非空 PB 或 JSON 复杂列时，为已有行填入可解码的空值；新增可空列的已有行使用 NULL。旧非空列可放宽为可空，脚本生成对应的列修改；可空列改回非空会拒绝导出。重复导出没有变更时保留文件时间戳；新增列、索引或兼容的内嵌结构变化时追加版本。除上述非空列放宽为可空外，旧列、主键、已有索引或字段自增属性发生不兼容变更时导出会拒绝：先备份数据，再由使用方手工删除该表 SQL 历史并重建数据库表。生成工具不执行 `DROP TABLE`。
 
-基础库在 `framework.cmake`。它编三方库和 `cbaselib`，并用 `--data-only` 生成 `cbaselib/proto/protocol/framework.proto`，不加入进程模块。协议号从 -1000 起。`logd` 和 `registry` 也在框架里，不写进 `module.proto`。根目录 `CMakeLists.txt` include 它，再调用 `cbaselib/proto/proto_tool/main.py`。`--` 前面是 `module.proto`、头文件目录、模块目录、部署目录和模块清单，后面是 `OI_PROTO_FILES`。输出到 `modules/include`、`modules` 和 `deploy`。修改任一输入会触发重新配置和生成；生成失败会终止配置。外部工程同样 include `openidea/framework.cmake`，换成自己的协议文件列表、模块文本、输出目录，不再手写基础库列表。开发标准见 [开发标准](develop.md) 第 2 节。
+基础库在 `framework.cmake`。它编三方库和 `cbaselib`，并用 `--data-only` 生成 `cbaselib/proto/protocol/framework.proto`，不加入进程模块。协议号从 -1000 起。`logd` 和 `registry` 也在框架里，不写进 `module.proto`。根目录 `CMakeLists.txt` include 它，再调用 `cbaselib/proto/proto_tool/main.py`。`--` 前面是 `module.proto`、头文件目录、模块目录、部署目录和模块清单，后面是 `OI_PROTO_FILES`。输出到 `modules/include`、`modules` 和 `deploy`。修改任一输入会触发重新配置和生成；生成失败会终止配置。外部工程同样 include `CoroStack/framework.cmake`，换成自己的协议文件列表、模块文本、输出目录，不再手写基础库列表。开发标准见 [开发标准](develop.md) 第 2 节。
 
 ## 什么会重写
 
@@ -128,7 +130,7 @@ RPC 帧在 IO 线程按读取上限原地解码；嵌套结构和容器复用同
 
 组件按声明生成 RPC 和单向消息注册；平时客户端 `co_await RouteManager::Call`，见 [服务注册](registry.md) 和 [协程](coroutine.md)。
 
-现成的服务端是 `AllEcho`：`ipcserver` 的同步处理函数 `HandleAllEcho` 把 `stData` 抄进回复并写 `iCode = 1`。`ipcclient` 的回声用 `IpcClient::Call` 打固定连接，那是回归里的直连，业务调用不要照抄。`Hold` 用来看超时和回包同时到：服务端 `co_await OI::Coro::yield(stRequest.iDelayMilliseconds)` 再回，客户端按调用号认这一次。
+现成的服务端是 `AllEcho`：`ipcserver` 的处理协程 `HandleAllEcho` 把 `stData` 抄进回复并写 `iCode = 1`。`ipcclient` 的回声用 `IpcClient::Call` 打固定连接，那是回归里的直连，业务调用不要照抄。`Hold` 用来看超时和回包同时到：服务端 `co_await OI::Coro::yield(stRequest.iDelayMilliseconds)` 再回，客户端按调用号认这一次。
 
 ## ipcclient 的测试开关
 

@@ -25,8 +25,10 @@ class WebSocketSession : public Net::NetSession
 	~WebSocketSession() override;
 	const std::string& GetIdentity() const noexcept;
 	// 同时只允许一个 Receive；输出需保活到等待结束。
+	// Allow only one pending Receive. Keep the output alive until the wait completes.
 	Coro::TaskResult<int32_t> Receive(WebSocketMessage& stOutput);
 	// OI_OK 表示框架接纳了整条消息。额度不足返回 OI_ERR_BUSY，不消费消息。
+	// OI_OK accepts the whole message. OI_ERR_BUSY signals insufficient capacity and leaves the message unconsumed.
 	int32_t SendText(const std::string& sText);
 	int32_t SendBinary(const std::string& sBytes);
 	void Close();

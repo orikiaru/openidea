@@ -1,7 +1,7 @@
 """只配置并编译，不跑用例。
 
 Windows 默认 build-win、Visual Studio 17 2022、x64、Release。
-Linux 默认 $HOME/openidea-build-gcc13、gcc-13/g++-13、Release。
+Linux 默认 $HOME/CoroStack-build-gcc13、gcc-13/g++-13、Release。
 并行度默认吃满本机逻辑核。单线程只切 ipcclient/ipcserver，编完不会自动编回多线程。
 
     python tools/build.py
@@ -24,7 +24,7 @@ def default_jobs():
 
 
 def default_build_dir(mode="mt"):
-    build = ROOT / "build-win" if WINDOWS else Path.home() / "openidea-build-gcc13"
+    build = ROOT / "build-win" if WINDOWS else Path.home() / "CoroStack-build-gcc13"
     return build.with_name(build.name + "-st") if mode == "st" else build
 
 

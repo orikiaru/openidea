@@ -5,6 +5,7 @@
 namespace OI::Db
 {
 // [dbjson] 字段：vector、map、rpcdata 存成 JSON 文本，不走 PB blob。
+// Store [dbjson] vectors, maps and rpcdata as JSON text instead of PB blobs.
 template <typename M>
 Parameter EncodeDbJson(const M& stValue)
 {

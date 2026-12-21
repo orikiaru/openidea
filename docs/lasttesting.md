@@ -86,7 +86,26 @@ Linux 单线程首轮因文件旧 mtime 复用了不含 TRACE 解析的旧对象
 
 最终括号内流式日志版本的 `log-output` 专项在 Windows 和远程 Linux 单、多线程四路均通过，归属清理成功；覆盖前置、覆盖、摘除恢复及百分号原样输出和 printf。Windows 结果为 `.local/log-output-win-20261208/{mt,st}-atomic`，Linux 为 `~/openidea-test-results/log-restore-{mt,st}`。上述业务 `all` 对应较早版本，最终版本本次只运行该专项。
 
-## 全量（2026-12-11，46fcc1e 加工作区改动）
+## 全量（2026-12-21，f1dbd329 加工作区改动）
+
+受测 HEAD `f1dbd3290a78f8ae768fa86dd7c2b96baa223d44` 加工作区改动。四路均为 Release，启用测试钩子并使用 clean-first，测试前后按进程归属清理成功。测试后只调整说明、注释和文档。四路 summary 均为 `passed=true`、`completed=true`；独立数据库链接目标均通过。
+
+| 平台 | 线程 | 业务 `all` | CPU 与频率 | 结果目录 |
+| --- | --- | --- | --- | --- |
+| Windows MSVC x64 | 多线程 | 27 项通过，1 项跳过 | AMD Ryzen 7 9800X3D，运行期间性能计数器三次采样均为 4700 MHz | `docs-20261211/windows-mt/windows-mt/` |
+| Windows MSVC x64 | 单线程 | 27 项通过，1 项跳过 | 同上 | `docs-20261211/windows-st/windows-st/` |
+| 远程 Linux GCC 13 | 多线程 | 28/28 通过，ASan 通过 | Intel Xeon Platinum 8255C，采样 2494.14 MHz | `~/CoroStack-test-results/mt-offset4000-20261221T153217Z` |
+| 远程 Linux GCC 13 | 单线程 | 28/28 通过，ASan 通过 | Intel Xeon Gold 6271C，采样 2593.904 MHz | `~/CoroStack-test-results/linux-st-20261221T152358Z` |
+
+Windows 两路矩阵分别为 22 步和 21 步，均退出 0；跳过的 `tcp-error-rearm` 仅适用于 Unix libuv POLLERR。表中的 Windows 路径相对于 Windows 结果根目录；目录名中的 `20261211` 只是标签，实际日志时间为 2026-12-21。Linux 多线程矩阵 23 步、单线程矩阵 22 步均退出 0；两台机器的 localhost 只有 IPv4，双栈回退子项受环境阻塞，显式 IPv6 检查通过。
+
+Linux 多线程首轮 `~/CoroStack-test-results/mt-20261221T152414Z` 因端口 16379 被其他项目的 Redis 占用而在预检失败，未运行业务用例；保留该进程后，使用 `--port-offset 4000` 重跑并通过。
+
+Windows 另以 MSVC 的 `/Zs` 对首页 14 个 C++ 块组成的示例按单、多线程两种配置检查，均通过；最终 clang-format 检查 265 个文件通过。多线程副本额外验证首页回声命令，`total=1000000 ok=1000000 mismatch=0 rpc_fail=0`；HTTP `/health` 返回 200 和 `ok`；`web-coro` 通过 HTTP、RPC、Redis、WebSocket 队列及租约交接检查。额外验证前后按归属清理成功，日志位于 `.local/brand-headers/`。
+
+本次未运行真实 MySQL、WSL 全量或压力专项。以下记录属于历史版本，不作为本次覆盖。
+
+### 历史全量（2026-12-11，46fcc1e 加工作区改动）
 
 受测 HEAD `46fcc1eb1399e9ec390fc172109350001a04e7b3`，包含当时的工作区修改与新增测试文件，尚非已提交版本。四路均干净构建并启用测试钩子，矩阵汇总通过，测试前后按进程归属清理成功。四路的独立数据库链接目标均构建并运行通过；它只显式链接对应的数据库目标。
 
@@ -101,7 +120,7 @@ Windows 跳过 Unix 专属 `tcp-error-rearm`；Linux 两路均包含 ASan。两�
 
 四路真实 MySQL 专项和夹具内 `registry-static` 均通过；Windows 服务端为 8.0.42，Linux 服务端为 8.4.13。每路原生与脚本回放比较 321 条语句结果、105 次写后全表镜像、两个竞争闸门及 2 张最终表。Windows 真库结果在 `.local/db-batch-final-windows/windows-{mt,st}-mysql/` 和对应日志，Linux 真库结果包含在上表各自结果目录。Linux 两路将真库纳入全量矩阵，Windows 真库专项分开运行。
 
-以下 WSL、格式检查及额外定向记录属于提交 `bb07983`，并非本次工作区版本的重跑结果。
+以下 WSL、格式检查及额外定向记录属于提交 `bb07983`，并非 2026-12-21 工作区版本的重跑结果。
 
 WSL 同提交单、多线程业务全量各 28/28 及 ASan 通过，矩阵 `passed=true`、`completed=true`；CPU 为 Ryzen 7 9800X3D，后续协程和回声专项时 `/proc/cpuinfo` 采样均为 4699.914 MHz，并非全量运行时读数。结果在 `.local/perf-bb07983/wsl-all/`，采样在 `.local/perf-bb07983/wsl-{mt,st}-*-cpu.log`。Windows clang-format 检查通过，共检查 261 个文件，日志在 `.local/perf-bb07983/windows/clang-format.log`。
 

@@ -1,5 +1,7 @@
 # 服务注册
 
+简体中文 | [English](registry.en.md)
+
 业务进程只要两样东西：一份连接名单，以及自己要不要上报地址。静态还是动态只配在 registry 进程上。
 
 没有 `Registry.ip` 时用本地名单。`[Registry] instances` 一行一个：`名字 实例号 ip 端口`，分区服再跟分区号。同名同实例号重复、格式不对，启动失败。`CallAll` 按这份名单每一台打一份。名单里的实例一直算在线，挂了靠建连失败暴露。本进程不在名单里，或地址和对外地址不一致，打错误日志，不拒绝启动，也不上报。
@@ -20,6 +22,8 @@ instances = [
 ## 注册空间
 
 这一节只在动态配置时用到。所有键都在 `oi:{project.env}:` 下面，`project` 和 `env` 只写在 `registry.toml` 的 `[Registry]`。测试环境和正式环境各起各的 registry，哪怕连同一台 Redis 也互相看不见。没写这两项，或写了字母、数字、`_`、`-` 以外的字符，registry 拒绝启动。花括号是 Redis Cluster 的哈希标签，同一空间的键落在同一个槽里。
+
+例如 `project = "CoroStack"`、`env = "dev"` 时，Redis 前缀是 `oi:{CoroStack.dev}:`。已有部署若要读取原数据，须沿用原 `project` 和 `env`；修改项目名会切换注册空间，不会迁移旧数据。
 
 | 键 | 内容 |
 | --- | --- |

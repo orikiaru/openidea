@@ -9,7 +9,9 @@ id = 1
 ip = "127.0.0.1"
 port = "17990"
 type = "tcp"
-project = "openidea"
+# 已有部署请沿用原来的 project 和 env，才能读到原有的 Redis 注册数据。
+# Keep the existing project and env to read the same Redis registry data after upgrading.
+project = "CoroStack"
 env = "dev"
 # dynamic：动态配置，业务进程上报自己的地址。static：静态配置，名单由运维维护，业务进程只拉。
 # 不写 config 就是 dynamic。static 另配 db_host、db_port、db_user、db_password、db_database，可选 db_tls_ca。

@@ -290,10 +290,11 @@ int32_t Message::SetMultipart(const std::vector<FormPart>& vParts)
 	}
 	static std::atomic<uint64_t> iSequence{0};
 	std::string sBoundary;
-	// At most one body scan for ordinary input. Bound collision retries.
+	// 常规输入只扫描一次正文，分隔符冲突时限制重试次数。
+	// Scan the body once for ordinary input and limit retries on boundary collisions.
 	for (int iAttempt = 0; iAttempt < 16; ++iAttempt)
 	{
-		sBoundary = "openidea-" + std::to_string(++iSequence);
+		sBoundary = "CoroStack" + std::to_string(++iSequence);
 		bool bCollision = false;
 		for (const auto& stPart : vParts)
 		{

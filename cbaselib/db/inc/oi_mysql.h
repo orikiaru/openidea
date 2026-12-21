@@ -9,6 +9,7 @@ struct Config
 	std::string sUser;
 	std::string sPassword;
 	std::string sDatabase;
+	// 设置后强制使用 TLS，并根据此 CA 校验服务端身份。
 	// When set, TLS is required and the server identity is verified against this CA.
 	std::string sTlsCaFile;
 	uint32_t iPort = 3306;

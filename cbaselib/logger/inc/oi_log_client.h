@@ -26,7 +26,7 @@ class LogClient : public ::OI::Rpc::ProtoClientManager
 	::OI::Net::Session* CloneSession() override
 	{
 		return new LogClientSession(this);
-	} //自定制回话类型
+	} // 自定义会话类型 / Custom session type
 	void OnClientConnect(::OI::Net::Session* pSession) override;
 	void OnClientDisconnect(const ::OI::Net::Session* pSession) override;
 };

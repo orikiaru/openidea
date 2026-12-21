@@ -6,11 +6,11 @@
 
 | 用途 | 声明 |
 | --- | --- |
-| 拉起一条独立任务 | [`StartTask`](../../cbaselib/base/inc/oi_coro.h#L699) |
-| 空等若干毫秒 | [`yield`](../../cbaselib/base/inc/oi_coro.h#L113) |
-| 等一组任务 | [`WhenAll`](../../cbaselib/base/inc/oi_coro.h#L608) |
-| 把同步函数丢到后台 | [`RunBlocking`](../../cbaselib/base/inc/oi_coro.h#L505) |
-| 单线程启动检查 | [`CheckTaskStartThread`](../../cbaselib/base/inc/oi_coro.h#L54) |
+| 拉起一条独立任务 | [`StartTask`](../../cbaselib/base/inc/oi_coro.h#L784) |
+| 空等若干毫秒 | [`yield`](../../cbaselib/base/inc/oi_coro.h#L144) |
+| 等一组任务 | [`WhenAll`](../../cbaselib/base/inc/oi_coro.h#L697) |
+| 把同步函数丢到后台 | [`RunBlocking`](../../cbaselib/base/inc/oi_coro.h#L578) |
+| 单线程启动检查 | [`CheckTaskStartThread`](../../cbaselib/base/inc/oi_coro.h#L70) |
 
 ```cpp
 ::OI::Coro::StartTask([]() -> ::OI::Coro::Task

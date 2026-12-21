@@ -7,6 +7,7 @@ namespace OI
 namespace Redis
 {
 // 单 key 接口：输入立即编码，输出对象必须活到调用完成。
+// Single-key API. Encode inputs immediately and keep output alive until completion.
 template <typename T>
 [[nodiscard]] inline OI::Coro::TaskResult<int32_t> RedisLPop(const std::string& sKey, T& stOutput)
 {

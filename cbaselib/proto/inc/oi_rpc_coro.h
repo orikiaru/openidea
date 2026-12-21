@@ -34,9 +34,11 @@ namespace OI
 namespace Rpc
 {
 // 标准服务端协程：co_return 0 成功，正数为业务错误。
+// Standard server coroutine. co_return 0 for success or a positive business error code.
 using RpcTask = OI::Coro::TaskResult<int32_t>;
 
 // 定义在下面。会话不在时由 SendBytesResult 返回 OI_ERR_CONNECT，编码失败是 OI_ERR_ENCODE。
+// Defined below. SendBytesResult returns OI_ERR_CONNECT for a missing session and OI_ERR_ENCODE for encoding failure.
 template <typename Msg>
 int32_t RpcNotify(::OI::Net::SessionManager& stManager, sid_t iSessionId, const Msg& stMessage);
 
@@ -44,26 +46,33 @@ template <typename T>
 struct RpcProtoId;
 
 // 引用在处理协程结束前有效。独立任务按值保存来源，管理器仍由外部持有。
+// References remain valid through handler completion. Independent tasks copy the source by value. The manager remains externally owned.
 struct RpcContext
 {
 	// 处理这条请求的任务标识。
+	// ID of the task handling this request.
 	OI::Coro::Token iToken;
 	// 请求从哪个管理器进来。
+	// Manager that received the request.
 	::OI::Net::SessionManager& stManager;
 	// 请求所在的会话。回包发回这里。
+	// Session that received the request and will receive its reply.
 	sid_t iSessionId;
 
 	// 固定请求来源，连接关闭后返回连接错误。响应须活到调用完成。
+	// Pin the request source. Return a connection error after disconnection. Keep the response alive until the call completes.
 	template <typename Req>
 	[[nodiscard]] RpcTask Call(Req stRequest, typename RpcProtoId<Req>::Response& stResponse, ::OI::Timer::MS stTimeout = ::OI::Timer::Seconds(180)) const;
 
 	// 发回这次请求所在的会话。
+	// Send back on the session that received this request.
 	template <typename Msg>
 	int32_t Notify(const Msg& stMessage) const
 	{
 		return RpcNotify(stManager, iSessionId, stMessage);
 	}
 	// 仍用这次请求的管理器，发给另一条会话。
+	// Use the same manager to send to another session.
 	template <typename Msg>
 	int32_t Notify(sid_t iSessionIdLocal, const Msg& stMessage) const
 	{
@@ -74,16 +83,22 @@ struct RpcContext
 // 请求和回包共用一个协议号。调用号最高位是 1 表示请求，回包清掉这一位。
 // 请求：调用号 + Req；回执：调用号 + int32_t retcode + 成功时的 Res。
 // 0 成功，负数保留给框架错误，正数用于业务错误。失败不序列化 Res。
+// Requests and replies share a protocol ID. Set the high bit of the call ID for requests and clear it for replies.
+// Request layout is call ID + Req. A reply contains the call ID, int32_t retcode and Res on success only.
+// Zero means success. Negative values are framework errors and positive values are business errors. Omit Res on failure.
 
 // 服务端处理函数的包装：解请求、起任务、发回包。
+// Server handler adapter that decodes the request, starts a task and sends the reply.
 class RpcHandlerBuilder
 {
   public:
 	// 业务任务外面这一层：co_await 业务任务，再把带调用号的回包写出去。
+	// Await the business task, then write a reply with the call ID.
 	template <typename Req, typename Res, typename F>
 	static OI::Coro::Task Run(F fnFunction, proto_type_t iResponseId, OI::Coro::Token iToken, ::OI::Net::SessionManager* pManager, sid_t iSessionId, uint64_t iRawCallId, Req stRequestLocal)
 	{
 		// 单向消息发到了请求处理函数上：照常处理，不回包，免得回执被对端当成又一条单向消息。
+		// Handle a one-way message sent to a request handler normally but suppress the reply so the peer cannot mistake it for another one-way message.
 		const bool bNotify = iRawCallId == 0;
 		const uint64_t iCallIdLocal = iRawCallId & ~(uint64_t)RPC_REQ_MASK;
 		Res stResponseLocal{};
@@ -148,6 +163,7 @@ class RpcHandlerBuilder
 			RpcCallManager::ReportError(iToken, iCallIdLocal, iSessionId, iResponseId, "encode_response", std::current_exception());
 			OI::Coro::ReportTaskError(iToken, std::current_exception());
 			// 丢弃已经写入的半包，改回只有调用号和错误码的回执。
+			// Discard the partial packet and reply with just the call ID and error code.
 			RpcCallManager::SendFailureReply(iToken, pManager, iSessionId, iCallIdLocal, iResponseId);
 			co_return;
 		}
@@ -155,6 +171,7 @@ class RpcHandlerBuilder
 	}
 
 	// 请求解不开时直接回失败，不进处理函数。
+	// Reply with failure on decode errors without entering the handler.
 	template <typename Req, typename Res, typename F>
 	static RpcHandleFn Make(F fnFunction, proto_type_t iResponseId)
 	{
@@ -187,6 +204,7 @@ class RpcHandlerBuilder
 };
 
 // 从处理函数的形参取出请求和回包类型。只认非模板的 lambda、函数、函数指针和成员函数；带 auto 形参的写 RegisterRpcHandler<Req>。
+// Infer request and reply types from non-template lambdas, functions, function pointers or member functions. Use RegisterRpcHandler<Req> for auto parameters.
 template <typename T>
 struct RpcCallableArgs
 {
@@ -259,6 +277,7 @@ template <typename F>
 constexpr bool kRpcNotifyDeducible = requires { typename RpcNotifyTypes<typename RpcHandlerArgs<F>::Args>::Message; };
 
 // 发一条单向消息，不等回包。返回 SendBytesResult 的错误码，编码失败是 OI_ERR_ENCODE。
+// Send a one-way message without waiting for a reply. Return the SendBytesResult code or OI_ERR_ENCODE on encoding failure.
 template <typename Msg>
 int32_t RpcNotify(::OI::Net::SessionManager& stManager, sid_t iSessionId, const Msg& stMessage)
 {
@@ -284,22 +303,24 @@ int32_t RpcNotify(::OI::Net::SessionManager& stManager, sid_t iSessionId, const 
 }
 
 // 发出请求后挂起。回包或超时回调里 Schedule 回来。回包可能比挂起先到。
+// Suspend after sending. The reply or timeout callback schedules resumption. A reply can arrive before suspension.
 template <typename Req, typename Res>
 struct [[nodiscard]] RpcCallAwaiter
 {
 	static_assert(RpcProtoId<Req>::iValue == RpcProtoId<Res>::iValue, "RPC request/response protocol mismatch");
 	::OI::Net::SessionManager* pManager;
-	RpcSender* pClient = nullptr; // 便捷调用在提交时选择会话，显式 sid 调用仍固定会话。
+	RpcSender* pClient = nullptr; // 便捷调用在提交时选择会话，显式 sid 调用仍固定会话。 / Convenience calls select a session on submission. An explicit sid pins the session.
 	sid_t iSessionId;
 	Req* pRequest;
 	Res* pResponse;
-	int32_t iResult; // 状态码。exchange(Ready) 之前写完。
+	int32_t iResult; // 状态码。exchange(Ready) 之前写完。 / Write the status before exchange(Ready).
 	int64_t iTimeoutMilliseconds;
-	std::coroutine_handle<> stHandle; // 调用方句柄。门已经是 Waiting 才 Schedule。
+	std::coroutine_handle<> stHandle; // 调用方句柄。门已经是 Waiting 才 Schedule。 / Caller handle. Schedule only from Waiting.
 	// 完成门。Idle 已发出还没人认领，Ready 结果已写好，Waiting 调用方已挂起。
+	// Completion gate. Idle means sent and unclaimed, Ready means the result is stored, and Waiting means the caller has suspended.
 	std::atomic<OI::Coro::Gate> iGate;
-	std::atomic<bool> bAwaitStarted{false}; // 一次性闩。第二次 await 或移动已提交对象直接抛，不进完成门。
-	bool bDispatched = false;               // Dispatch 已开始。成功登记后 iCallId 才有效。
+	std::atomic<bool> bAwaitStarted{false}; // 一次性闩。第二次 await 或移动已提交对象直接抛，不进完成门。 / A second await or a move after submission throws before entering the gate.
+	bool bDispatched = false;               // Dispatch 已开始。成功登记后 iCallId 才有效。 / Dispatch has started. iCallId is valid only after registration succeeds.
 	Res stDecoded{};
 	int32_t iReplyCode = OI_ERR_FAIL;
 	std::exception_ptr stDecodeError;
@@ -331,6 +352,7 @@ struct [[nodiscard]] RpcCallAwaiter
 			return;
 		}
 		// 槽还在就摘掉，回调不会再进来。回调已经在跑就等它结束，避免写进释放后的等待器。
+		// Remove the slot to prevent callbacks. Wait for any running callback to finish so it cannot write to a freed awaiter.
 		RpcCallManager::GetInstance().Abandon(iCallId);
 		RpcCallManager::WaitGuard(pGuard);
 	}
@@ -380,6 +402,7 @@ struct [[nodiscard]] RpcCallAwaiter
 		return Suspend(stHandle);
 	}
 	// 只负责发出。完成回调在门还没挂起时不调度，调用方可以先发再等。
+	// Submit only. Completion before suspension requires no scheduling, so the caller can send now and wait later.
 	void Dispatch()
 	{
 		if (bDispatched)
@@ -408,6 +431,8 @@ struct [[nodiscard]] RpcCallAwaiter
 		{
 			// Idle→Ready：结果先写好，调用方还在 Arm 之前，留给 Arm 发现后不挂起。
 			// Waiting→Ready：调用方已经挂起，必须由这里 Schedule。
+			// Idle → Ready. The result arrives before Arm, which sees it and avoids suspension.
+			// Waiting → Ready. The caller has suspended, so this path must call Schedule.
 			OI::Coro::Gate iPrevious = iGate.exchange(OI::Coro::Gate::Ready, std::memory_order_acq_rel);
 			if (iPrevious == OI::Coro::Gate::Waiting)
 			{
@@ -444,6 +469,8 @@ struct [[nodiscard]] RpcCallAwaiter
 		{
 			// 不直接从 await_suspend 抛出：超时/断连可能已取走等待项，正在使用 this。
 			// 先完成等待，再由同一 gate 确认回调已结束，最后在 await_resume 重抛。
+			// Avoid throwing from await_suspend while a timeout or disconnect callback might have claimed the waiter and still be using this.
+			// Finish waiting, use the same gate to confirm callback completion, then rethrow from await_resume.
 			stSubmissionError = std::current_exception();
 			RpcCallManager::GetInstance().Wake(iCallIdLocal, OI_ERR_FAIL, nullptr);
 		}
@@ -458,6 +485,7 @@ struct [[nodiscard]] RpcCallAwaiter
 		}
 		stHandle = stHandleLocal;
 		// Idle→Waiting：还在等，挂起。Ready→Waiting：结果已经写完，不挂起，调用方马上 await_resume。
+		// Idle → Waiting suspends. Ready → Waiting skips suspension and proceeds directly to await_resume with the stored result.
 		OI::Coro::Gate iPrevious = iGate.exchange(OI::Coro::Gate::Waiting, std::memory_order_acq_rel);
 		return iPrevious != OI::Coro::Gate::Ready;
 	}
@@ -550,6 +578,7 @@ class [[nodiscard]] RpcResult
 };
 
 // 底层单次等待器供框架和故障注入使用；应用使用下面拥有请求的 Task 接口。
+// Low-level single-use awaiter for the framework and fault injection. Applications use the request-owning Task API below.
 template <typename Req>
 auto MakeRpcCallAwaiter(RpcSender& stManager, Req& stRequest, typename RpcProtoId<Req>::Response& stResponse,
     ::OI::Timer::MS stTimeout = ::OI::Timer::Seconds(180))
@@ -560,6 +589,7 @@ auto MakeRpcCallAwaiter(RpcSender& stManager, Req& stRequest, typename RpcProtoI
 }
 
 // 参数的存储随帧保留；完成时显式销毁请求，不让共享的已完成任务保留大包。
+// Parameters live in the frame. Destroy the request explicitly at completion so a shared completed task cannot retain a large packet.
 template <typename Req>
 struct RpcRequestRelease
 {
@@ -582,6 +612,7 @@ OI::Coro::TaskResult<int32_t> RunOutputCall(::OI::Net::SessionManager& stManager
 }
 
 // 普通函数在返回前把请求移入任务；响应必须活到任务结束。
+// This ordinary function moves the request into the task before returning. Keep the response alive until the task finishes.
 template <typename Req>
 [[nodiscard]] OI::Coro::TaskResult<int32_t> RpcCall(::OI::Net::SessionManager& stManager, sid_t iSessionId,
     Req stRequest, typename RpcProtoId<Req>::Response& stResponse,
@@ -628,6 +659,7 @@ struct [[nodiscard]] RpcValueAwaiter : RpcCallAwaiter<Req, Res>
 	bool await_suspend(std::coroutine_handle<Promise> stHandle)
 	{
 		// 先独占等待权，再决定要不要发送。并发等待必须在改完成门之前被拒绝。
+		// Claim exclusive waiting rights before deciding whether to send. Reject concurrent waits before changing the gate.
 		this->ClaimAwait();
 		if (!this->bDispatched)
 		{
@@ -640,6 +672,7 @@ struct [[nodiscard]] RpcValueAwaiter : RpcCallAwaiter<Req, Res>
 	RpcResult<Res> await_resume()
 	{
 		// 解包会写入 stResponse，必须完成后再移动响应，明确跨编译器求值顺序。
+		// Decoding writes stResponse. Finish it before moving the response to make evaluation order explicit across compilers.
 		const int32_t iCode = RpcCallAwaiter<Req, Res>::await_resume();
 		return {iCode, std::move(stResponse)};
 	}
@@ -652,6 +685,8 @@ RpcValueAwaiter<Req, Res> RpcCall(::OI::Net::SessionManager& stManager, sid_t iS
 }
 // 自动配对响应类型。这个等待对象是完成门，只能等一次。
 // 要让两个协程等同一次调用，用返回 TaskResult<int32_t> 的输出引用接口：任务按上面的等待链表共享，响应对象只写一次。
+// Infer the response type. This completion gate can be awaited only once.
+// For two coroutines awaiting one call, use the output-reference API returning TaskResult<int32_t>. Its wait list shares the task and the response is written once.
 template <typename Req>
 auto RpcCall(::OI::Net::SessionManager& stManager, sid_t iSessionId, Req stRequest,
     ::OI::Timer::MS stTimeout = ::OI::Timer::Seconds(180))
@@ -668,6 +703,7 @@ auto RpcCall(RpcSender& stManager, Req stRequest,
 	return {stManager.Manager(), INVALID_SID, std::move(stRequest), stTimeout, &stManager};
 }
 // 同一调用的查询、建连和回包共享单调时钟预算。非正值打错误日志并按 30 秒计。
+// Lookup, connection and reply share one monotonic deadline per call. Log nonpositive timeouts and use 30 seconds.
 struct RpcDeadline
 {
 	int64_t iDeadlineMilliseconds = 0;
@@ -680,6 +716,7 @@ struct RpcDeadline
 	}
 	bool Expired() const;
 	// 没有期限返回 0，否则至少 1 毫秒。
+	// Return 0 for no deadline, otherwise at least one millisecond.
 	::OI::Timer::MS Remaining() const;
 };
 
@@ -701,6 +738,7 @@ struct ServiceRoute
 };
 
 // 路由连接的诊断快照；管理器固定，下面的限制按连接/会话保存。
+// Diagnostic snapshot of a routed connection. The manager is shared and the limits below belong to individual connections or sessions.
 struct RouteConnectionInfo
 {
 	std::string sIp;
@@ -727,6 +765,7 @@ enum class ServicePick
 };
 
 // 挂起等注册表，不在调用线程里同步等。名字非法时不挂起。
+// Suspend to await the registry without blocking the calling thread. Invalid names complete immediately.
 struct RouteAwaiter
 {
 	enum class Kind
@@ -741,12 +780,13 @@ struct RouteAwaiter
 	ServicePick iPick = ServicePick::Any;
 	std::vector<int32_t> vZones;
 	bool bResolved = false;
-	int32_t iCode = OI_ERR_CONNECT;                 // 读缓存的结果。exchange(Ready) 之前写完。
-	std::vector<::OI::Base::ServiceInstance> vList; // 缓存里的名单。和 iCode 一起在认领完成前写完。
+	int32_t iCode = OI_ERR_CONNECT;                 // 读缓存的结果。exchange(Ready) 之前写完。 / Store the cache lookup result before exchange(Ready).
+	std::vector<::OI::Base::ServiceInstance> vList; // 缓存里的名单。和 iCode 一起在认领完成前写完。 / Store the cached list with iCode before claiming completion.
 	std::vector<std::string> vZoneNames;
 	ServiceRoute stRoute;
-	std::coroutine_handle<> stHandle{}; // 调用方句柄。门已经是 Waiting 才 Schedule。
+	std::coroutine_handle<> stHandle{}; // 调用方句柄。门已经是 Waiting 才 Schedule。 / Caller handle. Schedule only from Waiting.
 	// 完成门。Idle 还在等拉取，Ready 回包已写入，Waiting 调用方已挂起。
+	// Completion gate. Idle means awaiting a pull, Ready means the reply is stored, and Waiting means the caller has suspended.
 	std::atomic<OI::Coro::Gate> iGate{OI::Coro::Gate::Idle};
 
 	bool await_ready() const noexcept
@@ -755,12 +795,15 @@ struct RouteAwaiter
 	}
 	bool await_suspend(std::coroutine_handle<> stHandleLocal);
 	// 按名单向 RouteManager 取发送目标。
+	// Get send targets from RouteManager using the instance list.
 	ServiceRoute await_resume();
 
   private:
 	// 返回 true 表示名字非法，不用再问注册表，结果已经写进 stRoute。
+	// True means the name is invalid and stRoute already holds the result. Skip registry lookup.
 	bool Prepare();
 	// 读 RegistryClient 的本地缓存，不发请求。命中返回 true；没拉到过就挂定时器复查，到点写 iCode、vList 后过完成门。
+	// Check RegistryClient's cache without sending. Return true on a hit. If never fetched, schedule a timer to recheck, then store iCode and vList before signaling completion.
 	bool ReadCache(int64_t iTimeoutMilliseconds);
 	void Recheck(int64_t iDeadlineMilliseconds);
 	void Finish();
@@ -768,15 +811,19 @@ struct RouteAwaiter
 };
 
 // 按服务名选路后发送，RouteManager 的调用都落到这里。
+// Route by service name, then send. All RouteManager calls use this path.
 class RouteCall
 {
   public:
 	// 选路失败的状态换成返回码。
+	// Convert routing failure status to a return code.
 	static int32_t Error(ServiceRouteStatus iStatus);
 	// 直接以 iCode 完成的任务，用于参数不合法时不发请求。
+	// Complete immediately with iCode for invalid arguments without sending.
 	static OI::Coro::TaskResult<int32_t> Fail(int32_t iCode);
 
 	// 按名字选出一台再发一次，响应直接写进调用方对象。
+	// Select one instance by name, send once and write the response directly into the caller's object.
 	template <typename Req>
 	static OI::Coro::TaskResult<int32_t> RunOutput(std::string sName, ServicePick iPick, std::string sZone, std::optional<Req> stRequest,
 	    typename RpcProtoId<Req>::Response& stResponse, RpcDeadline stDeadline)
@@ -802,6 +849,8 @@ class RouteCall
 
 	// 给 stRoute 里每个目标各发一份，先全部发出再等，结果和目标一一对应。空目标那一格记 OI_ERR_CONNECT。
 	// 选路失败时返回 iFailureCount 格同一个错误码。
+	// Submit to every stRoute target before waiting. Results match target positions. Empty slots receive OI_ERR_CONNECT.
+	// Return iFailureCount copies of the same error code if routing fails.
 	template <typename Res, typename Req>
 	static OI::Coro::TaskResult<std::vector<RpcResult<Res>>> Send(ServiceRoute stRoute, Req stRequest, RpcDeadline stDeadline, size_t iFailureCount = 1)
 	{
@@ -844,6 +893,7 @@ class RouteCall
 			for (auto& stCall : vCalls)
 			{
 				// Bind 失败时没有等待项，也不会有人唤醒这一格。
+				// A failed Bind leaves no waiter to wake this slot.
 				if (!stCall || stCall->iCallId == 0)
 				{
 					continue;
@@ -881,11 +931,14 @@ class RouteCall
 
 	// 名字拷进任务。名单是任务跑起来时的注册表缓存，等待不占线程。
 	// 路由在执行期间持有发送目标，完成后释放；回包仍按调用号匹配等待器。
+	// Copy the name into the task. Read the registry cache when the task runs and wait without blocking a thread.
+	// Hold send targets throughout the routed operation and release them on completion. Replies still match waiters by call ID.
 	template <typename Res, typename Req>
 	static OI::Coro::TaskResult<std::vector<RpcResult<Res>>> Call(RouteAwaiter::Kind iKind, std::string sName, ServicePick iPick, std::vector<int32_t> vZones,
 	    Req stRequest, RpcDeadline stDeadline)
 	{
 		// 指定分区时，整体错误也必须保留每个输入槽（包括重复分区）。
+		// For explicit partitions, preserve every input slot on global errors, including duplicates.
 		const size_t iFailureCount = iKind == RouteAwaiter::Kind::Zones ? vZones.size() : 1;
 		RouteAwaiter stWait;
 		stWait.stDeadline = stDeadline;
@@ -899,6 +952,7 @@ class RouteCall
 	}
 
 	// 选路后给每个目标发一份单向消息并等回执。选路失败或有目标失败就抛出，由任务错误处理器报告服务名、失败格数和首个返回码。
+	// After routing, send a notification to each target and await acknowledgments. Throw on routing or target failure so the task error handler reports the service, failure count and first error code.
 	template <typename Msg>
 	static OI::Coro::Task RunNotify(RouteAwaiter::Kind iKind, std::string sName, ServicePick iPick, std::string sZone, std::vector<int32_t> vZones, Msg stMessage)
 	{
@@ -944,6 +998,7 @@ class RouteCall
 	}
 
 	// 启动一条通知任务就返回 OI_OK；线程不对返回错误码。
+	// Return OI_OK once the notification task starts, or an error code on the wrong thread.
 	template <typename Msg>
 	static int32_t StartNotify(RouteAwaiter::Kind iKind, std::string sName, ServicePick iPick, std::string sZone, std::vector<int32_t> vZones, const Msg& stMessage)
 	{
@@ -968,10 +1023,12 @@ struct PeerResult
 };
 
 // 按实例发送，ProtoMultiClientManager 的调用都落到这里。
+// Send by instance. All ProtoMultiClientManager calls use this path.
 class PeerCall
 {
   public:
 	// 调用期间持有发送目标，实例中途退役也不会释放它。
+	// Retain the send target for the call even if the instance retires in the meantime.
 	template <typename Req>
 	static OI::Coro::TaskResult<int32_t> RunOutput(std::shared_ptr<RpcSender> pSender, std::optional<Req> stRequest,
 	    typename RpcProtoId<Req>::Response& stResponse, ::OI::Timer::MS stTimeout)
@@ -1031,6 +1088,7 @@ class PeerCall
 	}
 
 	// 给 stRoute.vOwners 里每个非空目标各启动一条通知任务，返回启动了几条；线程不对返回错误码。
+	// Start a notification task per non-null target in stRoute.vOwners. Return the count started or an error code on the wrong thread.
 	template <typename Msg>
 	static int32_t StartBatchNotify(const ServiceRoute& stRoute, const Msg& stMessage)
 	{

@@ -13,7 +13,7 @@
 | 多线程库名 | [`BASE_M_LIBS`](../../framework.cmake#L46) |
 
 ```cmake
-include("${CMAKE_CURRENT_SOURCE_DIR}/openidea/framework.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/CoroStack/framework.cmake")
 ```
 
 逻辑简单的服务端链 `*_static` 并定义 `_SINGLE_THREAD_`。要接界面的客户端链 `*_m_static`。

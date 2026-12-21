@@ -16,15 +16,18 @@ namespace OI
 namespace Base
 {
 // 进程唯一的 toml。多次 Parse 把新文件合进已有表，同名顶层键后写的覆盖先写的。
+// Process-wide TOML configuration. Each Parse merges a file and replaces existing top-level keys of the same name.
 class Config
 {
 	DECLARE_SINGLETON(Config)
 	Config();
 	// Parse 成功后合进来的表。读接口都从这里取。
+	// Merged table after successful Parse calls. All reads use this table.
 	std::shared_ptr<cpptoml::table> m_pTomlConfig;
 
   public:
 	// 读一份 toml 并合进当前表。解析失败返回 OI_ERR_INVALID_ARGUMENT，已有内容不动。
+	// Merge a TOML file into the current table. Parse errors return OI_ERR_INVALID_ARGUMENT and preserve existing data.
 	int32_t Parse(const std::string& sConfFileName);
 
 	bool Contains(const std::string& sKey) const
@@ -33,6 +36,7 @@ class Config
 	}
 
 	// 按点分键取单个值。没有这个键或类型对不上时返回 false，不改输出。
+	// Read a scalar by dotted key. A missing key or type mismatch returns false and preserves the output.
 	template <class T>
 	bool GetAs(const std::string& sKey, T& stValueLocal) const
 	{
@@ -62,6 +66,7 @@ class Config
 	}
 
 	// 按点分键取数组。没有这个键或元素类型对不上时返回 false，不改输出。
+	// Read an array by dotted key. A missing key or element type mismatch returns false and preserves the output.
 	template <class T>
 	bool GetArrayAs(const std::string& sKey, typename std::vector<T>& stValueLocal) const
 	{
@@ -99,11 +104,13 @@ class Config
 	}
 
 	// 进程唯一配置，给读取用。
+	// Process-wide configuration for reading.
 	static const Config& GlobalConfig()
 	{
 		return GetInstance();
 	}
 	// 同一个实例，给 Parse 用。
+	// The same instance for Parse.
 	static Config& GlobalMutableConfig()
 	{
 		return GetInstance();
@@ -113,6 +120,7 @@ class Config
 namespace Detail
 {
 // 限定提前返回宏只能把读取失败作为 bool 返回，避免错误码接口误报成功。
+// Restrict early returns on read failure to bool so status-code APIs cannot report a false success.
 struct ConfigReadFailure
 {
 	constexpr operator bool() const
@@ -147,5 +155,6 @@ struct ConfigReadFailure
 		}                                                          \
 	} while (false)
 //可以拿取返回值
+// A return value is available.
 #define TryGetConfig(KEY, VALUE) ::OI::Base::Config::GlobalConfig().GetAs(KEY, VALUE)
 #define ParseConfig(PATH) ::OI::Base::Config::GlobalMutableConfig().Parse(PATH)

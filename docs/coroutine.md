@@ -1,5 +1,7 @@
 # 协程
 
+简体中文 | [English](coroutine.en.md)
+
 无返回值任务用 `OI::Coro::Task`，有返回值用 `OI::Coro::TaskResult<T>`；RPC 服务端用其别名 `OI::Rpc::RpcTask` 返回 `int32_t` 状态码。单线程和多线程走同一个挂起、唤醒路径，差别在句柄放进哪条队列。
 
 ## 硬性约束

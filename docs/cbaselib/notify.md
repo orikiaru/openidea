@@ -12,22 +12,22 @@
 
 | 用途 | 声明 |
 | --- | --- |
-| 管理器按 sid 发送 | [`ProtoSessionManager::Notify`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L176) |
-| 直连这一条连接 | [`ProtoClientManager::Notify`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L278) |
-| 多连接指定实例 | [`ProtoMultiClientManager::NotifyPeer`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L375) |
-| 多连接任选一台 | [`ProtoMultiClientManager::NotifyAny`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L386) |
-| 多连接每一台 | [`ProtoMultiClientManager::NotifyAll`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L397) |
-| 多连接指定若干实例 | [`ProtoMultiClientManager::NotifyMany`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L411) |
-| 按服务名任选 | [`RouteManager::Notify`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L534) |
-| 按服务名和分区 | [`RouteManager::Notify`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L540) |
-| 按服务名每一台 | [`RouteManager::NotifyAll`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L549) |
-| 按服务名若干分区 | [`RouteManager::NotifyMany`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L555) |
-| 发回这次请求的会话 | [`RpcContext::Notify`](../../cbaselib/proto/inc/oi_rpc_coro.h#L62) |
-| 用这次请求的管理器发给另一条会话 | [`RpcContext::Notify`](../../cbaselib/proto/inc/oi_rpc_coro.h#L68) |
-| UDP 地址换成 sid | [`OpenPeer`](../../cbaselib/net/inc/oi_session_manager.h#L139) |
-| 客户端当前会话 | [`ConnectedSid`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L241) |
-| 从形参推出，含成员函数 | [`RegisterNotifyHandler`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L101) |
-| 显式消息类型 | [`RegisterNotifyHandler`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L138) |
+| 管理器按 sid 发送 | [`ProtoSessionManager::Notify`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L186) |
+| 直连这一条连接 | [`ProtoClientManager::Notify`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L298) |
+| 多连接指定实例 | [`ProtoMultiClientManager::NotifyPeer`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L421) |
+| 多连接任选一台 | [`ProtoMultiClientManager::NotifyAny`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L433) |
+| 多连接每一台 | [`ProtoMultiClientManager::NotifyAll`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L445) |
+| 多连接指定若干实例 | [`ProtoMultiClientManager::NotifyMany`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L460) |
+| 按服务名任选 | [`RouteManager::Notify`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L601) |
+| 按服务名和分区 | [`RouteManager::Notify`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L608) |
+| 按服务名每一台 | [`RouteManager::NotifyAll`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L617) |
+| 按服务名若干分区 | [`RouteManager::NotifyMany`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L624) |
+| 发回这次请求的会话 | [`RpcContext::Notify`](../../cbaselib/proto/inc/oi_rpc_coro.h#L70) |
+| 用这次请求的管理器发给另一条会话 | [`RpcContext::Notify`](../../cbaselib/proto/inc/oi_rpc_coro.h#L77) |
+| UDP 地址换成 sid | [`OpenPeer`](../../cbaselib/net/inc/oi_session_manager.h#L167) |
+| 客户端当前会话 | [`ConnectedSid`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L258) |
+| 从形参推出，含成员函数 | [`RegisterNotifyHandler`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L108) |
+| 显式消息类型 | [`RegisterNotifyHandler`](../../cbaselib/proto/inc/oi_rpc_session_manager.h#L146) |
 ```cpp
 stContext.Notify(stReply);
 
@@ -40,7 +40,7 @@ if (iUdp == OI_OK)
 }
 ```
 
-按 sid 的 `Notify` 和 `RpcContext::Notify` 返回 [`SendBytes`](../../cbaselib/net/inc/oi_session_manager.h#L171) 的错误码。编码失败是 `OI_ERR_ENCODE`。会话不在是 `OI_ERR_CONNECT`。
+按 sid 的 `Notify` 和 `RpcContext::Notify` 返回 [`SendBytes`](../../cbaselib/net/inc/oi_session_manager.h#L207) 的错误码。编码失败是 `OI_ERR_ENCODE`。会话不在是 `OI_ERR_CONNECT`。
 
 需要等待原连接上的回复时，在处理函数里用 `stContext.Call(请求, 回复, 时长)`；没有入站上下文时可用 RPC 协议管理器的 `Call(sid, 请求, 回复, 时长)`。多实例管理器按实例号调用的重载不接受 sid，两个标识不可混用。
 

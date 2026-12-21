@@ -11,6 +11,7 @@ namespace Log
 {
 
 // 单条日志正文不超过 8MB。
+// Limit each log message body to 8 MB.
 enum
 {
 	LOG_FRAME_MAX = 8 * 1024 * 1024
@@ -20,6 +21,7 @@ inline void AppendLogFrame(::OI::Base::Bytes& stOutput, int iLevel, const char* 
 {
 	::OI::RpcData::LogRecord stRecord;
 	// 日志协议保留原编号 1..4；旧发送端还可能用 0 表示 TRACE。
+	// Keep log protocol IDs 1 through 4. Older senders may also use 0 for TRACE.
 	stRecord.iLevel = iLevel + 1;
 	if (iTextLength > 0 && pText)
 	{
@@ -27,6 +29,7 @@ inline void AppendLogFrame(::OI::Base::Bytes& stOutput, int iLevel, const char* 
 	}
 	::OI::Base::BytesStream stBody;
 	// 标准 RPC 单向消息帧。
+	// Standard one-way RPC frame.
 	stBody << uint64_t(0);
 	stRecord.serialize(stBody);
 	::OI::Base::BytesStream stFrame = ::OI::Rpc::EncodePbFrame(::OI::Base::PROTO_LOG_REMOTE, stBody);

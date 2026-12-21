@@ -30,6 +30,7 @@ enum class ParameterType
 };
 
 // 数字保留原生绑定类型。文本和二进制共用有长度的字节串。
+// Numbers retain their native binding types. Text and binary values use length-delimited byte strings.
 struct Parameter
 {
 	ParameterType iType = ParameterType::Null;
@@ -122,6 +123,7 @@ struct TableSource
 };
 
 // 驱动为一份结果填写一次。键是 SELECT 返回的列名，可对应不同来源表。
+// Populated once per result by the driver. Keys are SELECT column names and may refer to different source tables.
 struct QuerySource
 {
 	std::string sDatabase;
@@ -146,6 +148,7 @@ class RowDecodeError : public SqlError
 };
 
 // 仅借用当前行，读取到的字符串引用与所属行同寿命。
+// Borrow the current row. String references remain valid only for the row's lifetime.
 class Cell
 {
 	const QuerySource* m_pSource;
@@ -202,6 +205,7 @@ struct Row
 	}
 };
 
+// 引用单个 MySQL 标识符。值应通过参数绑定传入。
 // Quote one MySQL identifier. Values belong in bound parameters.
 inline std::string QuoteName(const std::string& sName)
 {
@@ -230,6 +234,7 @@ struct BoundSql
 	std::vector<Parameter> vParameters;
 	std::optional<uint64_t> stExpectedAffected = std::nullopt;
 	// 用于人工核验，包含实际参数值。复制到一个独立 MySQL 会话中执行。
+	// For manual verification. The script contains actual parameter values. Run it in a separate MySQL session.
 	[[nodiscard]] std::string ToMySqlScript() const;
 
   private:
@@ -252,6 +257,7 @@ class Batch
 	void Add(BoundSql stSql);
 	void Add(std::string sSql, std::vector<Parameter> vParameters = {});
 	// 指定这一步必须影响的行数，不符则回滚整个事务。
+	// Require this step to affect the specified number of rows. A mismatch rolls back the whole transaction.
 	void AddExpectAffected(uint64_t iExpected, std::string sSql, std::vector<Parameter> vParameters = {});
 };
 
@@ -273,7 +279,7 @@ struct Error
 	std::string sSqlState;
 	std::string sMessage;
 	CleanupError stCleanup;
-	std::optional<size_t> iRowIndex; // 批量查询中的失败位置，从 0 开始。
+	std::optional<size_t> iRowIndex; // 批量查询中的失败位置，从 0 开始。 / Zero-based index of the failed batch lookup.
 	void ThrowIfFailed(int32_t iCode) const;
 };
 
@@ -284,6 +290,7 @@ struct Result
 	uint64_t iInsertId = 0;
 
 	// 解码回调逐行返回一个对象。全部成功才替换输出，字段错误在这里统一处理。
+	// Decode one object per row and replace the output only after all rows succeed. Field errors are handled here.
 	template <typename C, typename F>
 	int32_t DecodeRows(std::vector<C>& vOutput, Error& stError, F fnDecode) const
 	{
@@ -355,11 +362,15 @@ class Client
   public:
 	explicit Client(std::shared_ptr<Driver> pDriver, size_t iConnectionLimit,
 	    OI::Thread::BlockingType iType = OI::Thread::BlockingType::Mysql);
+	// 停止框架或阻塞池前，先等待所有调用完成，再等待 Close 完成。
+	// Close 被拒绝时，客户端已关闭。可重试 Close 释放空闲连接。
+	// 未调用 Close 时，析构可能退回到同步清理连接。
 	// Await all calls, then await Close before stopping the framework or blocking pool.
 	// A rejected Close leaves the client closed; retry Close to release idle connections.
 	// Without Close, destruction may fall back to synchronous connection cleanup.
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Close() const;
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> BeginTransaction(OI::Db::Transaction& stTransaction, Error& stError) const;
+	// 逐项等待所提供的事务上下文上的操作。只有返回 OI_OK 才会提交。
 	// Await each operation on the supplied context. Only OI_OK commits.
 	using TransactionCallback = std::function<OI::Coro::TaskResult<int32_t>(Client)>;
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> ExecuteTransaction(TransactionCallback fnWork) const;
@@ -390,6 +401,7 @@ class Client
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Update(const std::string& sTable, const C& stRow, Result& stResult, Error& stError, M C::*... pMembers) const;
 	template <typename C, typename... M>
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Update(const std::string& sTable, const std::vector<C>& vRows, Error& stError, M C::*... pMembers) const;
+	// 以行中的版本为原值。影响零行时报告 OI_ERR_DB_AFFECTED_ROWS。
 	// Use the version in the row as the original value. A zero-row write reports OI_ERR_DB_AFFECTED_ROWS.
 	template <typename C, std::integral V, typename... M>
 	    requires(!std::same_as<V, bool>)
@@ -414,6 +426,7 @@ class Client
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> SelectAll(const std::string& sTable, std::vector<C>& vRows, Error& stError) const;
 
 	// 使用生成结构的默认表名；SQL 构建和执行复用显式表名接口。
+	// Use the generated type's default table name and reuse the explicit-table builders and execution paths.
 	template <typename C>
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> CreateTable(Error& stError) const
 	{
@@ -497,12 +510,17 @@ class Client
 
 	template <typename T>
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Scalar(std::string sSql, std::vector<Parameter> vParameters, T& stValue, Error& stError) const;
+	// 仅支持对事务表执行事务性 DML 和读取。
+	// 调用方不得提交 DDL、事务控制语句、存储过程或
+	// 会导致隐式提交的语句。这些操作的效果无法由 MySQL 回滚。
 	// Only transactional DML (and reads) on transactional tables is supported.
 	// The caller must not submit DDL, transaction control, stored procedures, or
 	// statements with implicit commits. MySQL cannot roll those effects back.
 	[[nodiscard]] OI::Coro::TaskResult<int32_t> Transaction(Batch stBatch, std::vector<Result>& vResults, Error& stError) const;
 };
 
+// 从 BEGIN 到提交、回滚或析构，独占一条池连接。
+// 从 Context() 复制的查询借用该事务，无法重新开启它。
 // Owns one pool connection from BEGIN until commit, rollback or destruction.
 // Queries copied from Context() borrow the transaction. They cannot reopen it.
 class Transaction
@@ -535,6 +553,7 @@ class Transaction
 }
 
 // 用在返回框架状态码的数据库协程中。需要恢复或重试的业务可以自己 catch。
+// For database coroutines that return framework status codes. Catch exceptions explicitly for recovery or retries.
 #define OI_DB_TRY try
 #define OI_DB_CATCH                                                                            \
 	catch (const ::OI::Db::SqlError& stDbException)                                            \

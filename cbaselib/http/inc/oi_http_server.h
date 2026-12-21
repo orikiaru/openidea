@@ -17,6 +17,7 @@ class ServerManager : public Net::SessionManager
 	using Handler = std::function<Coro::Task(const Request&, Response&)>;
 	using SinkFactory = std::shared_ptr<BodySink> (*)(const Request&);
 	// 在监听前注册。请求和回复由框架保活到 handler 完成。
+	// Register before listening. The framework retains requests and replies until the handler finishes.
 	void Register(std::string sMethod, std::string sPath, Handler fnHandler);
 	void Register(std::string sMethod, std::string sPath, Middleware::Handler fnHandler,
 	    std::initializer_list<Middleware::Wrap> vMiddleware = {});
@@ -32,10 +33,12 @@ class ServerManager : public Net::SessionManager
 	SinkFactory FindSink(const Request& stRequest) const;
 	Handler Find(const Request& stRequest) const;
 	// 半帧超时只留会话号和代次。定时器回来由管理器在自己的锁里核对，再关会话。
+	// Partial-frame timeouts retain just the session ID and generation. The manager validates both under its lock before closing the session.
 	void ArmIncomplete(sid_t iSessionId, uint64_t iGeneration);
 	void ClearIncomplete(sid_t iSessionId);
 	void CloseIncomplete(sid_t iSessionId, uint64_t iGeneration);
 	// 锁内确认会话还在表里并加引用，锁外调用。回调可以再进 CloseSession。
+	// Check membership and acquire a reference under the lock, then invoke the callback outside it. The callback may reenter CloseSession.
 	template <typename F>
 	void UseSession(sid_t iSessionId, F fnFunction)
 	{
@@ -84,6 +87,7 @@ class ServerManager : public Net::SessionManager
 	void AddRoute(std::string sMethod, std::string sPath, Middleware::Handler fnHandler, SinkFactory fnFactory);
 	std::map<std::pair<std::string, std::string>, Route> m_mRoutes;
 	// 还没收齐的半帧。会话号到这一帧的代次。
+	// Map each session ID to the generation of its incomplete frame.
 	std::map<sid_t, uint64_t> m_mIncomplete;
 	void OnSessionClosed(sid_t iSessionId) override;
 	Net::Session* CloneSession() override;

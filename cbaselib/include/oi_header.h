@@ -44,9 +44,10 @@
 typedef int32_t sid_t;
 typedef int64_t rpc_id_t;
 typedef int32_t proto_type_t;
-static const int64_t RPC_REQ_MASK = 0x8000000000000000L; //最高位用来标记请求
+static const int64_t RPC_REQ_MASK = 0x8000000000000000L; // 最高位用来标记请求 / The high bit marks a request
 
 //此处协议枚举也需要生成~
+// The protocol enum here also needs to be generated.
 
 #include "oi_errno.h"
 
@@ -57,5 +58,5 @@ enum LOG_LEVEL
 	LOG_WARNING,
 	LOG_ERROR,
 	LOG_LEVEL_COUNT,
-	LOG_TRACE = LOG_DEBUG, // 兼容旧调用，使用 DEBUG 的过滤与输出。
+	LOG_TRACE = LOG_DEBUG, // 兼容旧调用，使用 DEBUG 的过滤与输出。 / Legacy compatibility. Use DEBUG filtering and output.
 };

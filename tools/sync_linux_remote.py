@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HOSTS_FILE = ROOT / ".local" / "linux-hosts.json"
 DEFAULT_IDENTITY = Path(os.path.expandvars(r"%USERPROFILE%\.ssh\id_rsa"))
-DEFAULT_SOURCE = "$HOME/openidea"
+DEFAULT_SOURCE = "$HOME/CoroStack"
 SSH_OPTS = (
     "-o",
     "IdentitiesOnly=yes",
@@ -276,7 +276,7 @@ def sync_one(host: dict, identity: Path, archive: Path, require_checks: list[tup
     if busy.returncode not in (0, 2):
         raise SystemExit(f"role={role} busy check failed: {busy.stderr or busy.stdout}")
 
-    reserved = remote_bash(identity, user, ip, 'mktemp -- "$HOME/openidea-sync.XXXXXXXXXX.tar"')
+    reserved = remote_bash(identity, user, ip, 'mktemp -- "$HOME/CoroStack-sync.XXXXXXXXXX.tar"')
     if reserved.returncode != 0:
         raise SystemExit(f"role={role} mktemp failed: {reserved.stderr or reserved.stdout}")
     remote_tar_path = reserved.stdout.rstrip("\n")
@@ -334,8 +334,8 @@ def main(argv: list[str] | None = None) -> int:
             sync_one(host, identity_for(host, args.identity), archive_path, require_checks, args.force)
         return 0
 
-    with tempfile.TemporaryDirectory(prefix="openidea-sync-") as tmp:
-        archive_path = Path(tmp) / "openidea-sync.tar"
+    with tempfile.TemporaryDirectory(prefix="CoroStack-sync-") as tmp:
+        archive_path = Path(tmp) / "CoroStack-sync.tar"
         count = build_archive(root, archive_path)
         print(f"ARCHIVE entries={count} bytes={archive_path.stat().st_size}", flush=True)
         for host in hosts:

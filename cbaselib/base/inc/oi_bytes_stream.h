@@ -25,6 +25,7 @@ namespace OI
 namespace Base
 {
 // 解码字节不够或类型写不进去。调用方用它丢掉这一包。
+// Insufficient input or an unencodable type. The caller discards the packet.
 struct ParserException : public std::exception
 {
 	const char* what() const noexcept override
@@ -34,6 +35,7 @@ struct ParserException : public std::exception
 };
 
 // PreparePbHeader 的结果。序号允许为负，框架协议号用负数。长度最高位为 1 是 BAD。
+// Result of PreparePbHeader. Framework protocol IDs can be negative. A set high bit in the length means BAD.
 enum PbHeaderState
 {
 	PB_HEADER_OK = 0,
@@ -50,6 +52,7 @@ struct PbFixedTrait
 static_assert(std::endian::native == std::endian::little || std::endian::native == std::endian::big, "mixed-endian hosts are not supported");
 
 // 序列化统一小端：小端主机原样拷贝，大端主机翻转字节。
+// Encode in little-endian order. Copy bytes directly on little-endian hosts and reverse them on big-endian hosts.
 template <typename T>
 void StoreLittleEndian(void* pDestination, const T& stValue)
 {
@@ -80,6 +83,7 @@ T LoadLittleEndian(const void* pSource)
 class BytesStream;
 
 // 按字段号升序排列，大小只与实际字段数有关。
+// Sorted by field number. Storage depends only on the number of fields present.
 using PbReadFn = void (*)(BytesStream&, uint32_t, void*);
 struct PbField
 {
@@ -88,11 +92,14 @@ struct PbField
 };
 
 // 带读游标的字节流。编码往末尾追加，解码从游标往前读，字节不够抛 ParserException。
+// Byte stream with a read cursor. Encoding appends. Decoding advances the cursor and throws ParserException on short input.
 class BytesStream : public Bytes
 {
 	// 下一次读取的起点。
+	// Starting position of the next read.
 	size_t m_iCurrentPosition;
 	// StartTransaction 记下的游标。RollBack 回到这里。
+	// Cursor saved by StartTransaction and restored by RollBack.
 	size_t m_iSnapshotPosition;
 	size_t m_iLimit = SIZE_MAX;
 	static constexpr size_t m_iDefaultDecodeBudgetBytes = 64 * 1024 * 1024;
@@ -101,6 +108,7 @@ class BytesStream : public Bytes
 	size_t m_iSnapshotDecodedBytes = 0;
 
 	// 同一帧内按容器元素存储和变长正文累计，先除后乘避免长度溢出。
+	// Charge container storage and variable-length payloads to the frame. Divide before multiplying to avoid overflow.
 	void ChargeDecode(size_t iCount, size_t iElementBytes)
 	{
 		if (iCount > (m_iDecodeBudgetBytes - m_iDecodedBytes) / iElementBytes)
@@ -199,18 +207,21 @@ class BytesStream : public Bytes
 	};
 
 	// 记下当前读游标，半包解析失败时可以退回去。
+	// Save the read cursor so a partial packet can be retried.
 	void StartTransaction()
 	{
 		m_iSnapshotPosition = m_iCurrentPosition;
 		m_iSnapshotDecodedBytes = m_iDecodedBytes;
 	}
 	// 同一收包缓冲可含多帧，每个独立帧有自己的预算。
+	// Each frame in the receive buffer has its own budget.
 	void StartReadFrame()
 	{
 		m_iDecodedBytes = 0;
 		StartTransaction();
 	}
 	// 换每帧解码预算。只在开始解码前调用，下一次 StartReadFrame 起按新值计数。
+	// Set the per-frame decoding budget before decoding begins. The new limit applies from the next StartReadFrame.
 	void SetDecodeBudget(size_t iBytes)
 	{
 		m_iDecodeBudgetBytes = iBytes;
@@ -222,6 +233,7 @@ class BytesStream : public Bytes
 		return m_iDefaultDecodeBudgetBytes;
 	}
 	// 读游标退回最近一次 StartTransaction。
+	// Restore the cursor saved by the most recent StartTransaction.
 	void RollBack()
 	{
 		if (m_iSnapshotPosition > std::min(Size(), m_iLimit))
@@ -267,7 +279,7 @@ class BytesStream : public Bytes
 	}
 	BytesStream& operator<<(const std::string& sFirst);
 	BytesStream& operator<<(const Bytes& stFirst);
-	BytesStream& operator<<(const BytesStream& stFirst); //全量写入，内容本身已经是序列化结果
+	BytesStream& operator<<(const BytesStream& stFirst); // 全量写入，内容本身已经是序列化结果 / Write all bytes as already serialized data
 
 	BytesStream& operator<<(const ::OI::Rpc::Serialize& stFirst);
 
@@ -282,6 +294,7 @@ class BytesStream : public Bytes
 		uint32_t iCount = 0;
 		(*this) >> iCount;
 		// 先验证线上最小长度及本地预算。变长元素逐个解码成功后才扩容。
+		// Check the minimum wire size and local budget first. Grow only after each variable-length element decodes successfully.
 		constexpr size_t iMinElementSize = PbFixedTrait<T>::bValue ? sizeof(T) : sizeof(uint32_t);
 		if (iCount > 0x7FFFFFFF || iCount > RemainSize() / iMinElementSize)
 		{
@@ -329,6 +342,7 @@ class BytesStream : public Bytes
 			throw ParserException();
 		}
 		// 按键值对象加四个指针大小估计树节点，变长内容在读取时另计。
+		// Estimate each tree node as a key-value pair plus four pointers. Charge variable-length data as it is read.
 		ChargeDecode(iCount, sizeof(typename std::map<K, V>::value_type) + 4 * sizeof(void*));
 		std::map<K, V> mDecoded;
 		for (uint32_t iIndex = 0; iIndex < iCount; ++iIndex)
@@ -365,6 +379,12 @@ class BytesStream : public Bytes
 	// 没出现的 seqid 保持字段原值，不认识的 seqid 按 size 跳过。
 	// 每个字段只占一条；vector/map 的字段体是数量加元素，嵌套值自行编码。
 	// 字段头、长度前缀、定宽整数、枚举、float、double 都是小端，不看主机字节序。
+	// Packet layout is protocol ID, totalsize and repeated (seqid, size, data) entries.
+	// totalsize counts all bytes in the following entries.
+	// seqid starts at zero and follows field declaration order. Gaps and out-of-order fields are allowed.
+	// Missing fields retain their values. Skip unknown field numbers by size.
+	// Each field occurs once. Vectors and maps encode a count followed by elements. Nested values encode themselves.
+	// Field headers, length prefixes, fixed-width integers, enums, floats and doubles use little-endian wire order on every host.
 	BytesStream& WritePbRaw(uint32_t iSequence, const void* pData, uint32_t iSize);
 	PbHeaderState PreparePbHeader(uint32_t& iSequence, uint32_t& iSize)
 	{
@@ -451,6 +471,7 @@ class BytesStream : public Bytes
 
 	BytesStream& ReadFields(void* pObject, std::span<const PbField> vFields, std::span<uint8_t> vSeen);
 	// mFields 按字段号索引，一个进程一份。vSeen 用字段号当下标，长度要盖住最大字段号。
+	// The process shares mFields, indexed by field number. vSeen must cover the largest field number.
 	BytesStream& ReadFieldsByMap(void* pObject, const std::map<uint32_t, PbReadFn>& mFields, std::span<uint8_t> vSeen);
 
   private:
@@ -471,6 +492,7 @@ class BytesStream : public Bytes
 }
 
 // 表项直接生成对应成员的解码函数，不引入成员指针模板实例。
+// Each entry generates a decoder for its member without instantiating a pointer-to-member template.
 #define OI_PB_FIELD(Type, Sequence, Member)                                             \
 	::OI::Base::PbField                                                                 \
 	{                                                                                   \
@@ -481,6 +503,7 @@ class BytesStream : public Bytes
 	}
 
 // 和 OI_PB_FIELD 同一条读函数，收进按字段号索引的 map。没人调用就不会实例化到调用方里。
+// Store the same reader as OI_PB_FIELD in a map keyed by field number. The caller instantiates it only when used.
 #define OI_PB_MAP_FIELD(Type, Sequence, Member)                                         \
 	{                                                                                   \
 	    Sequence, +[](::OI::Base::BytesStream& stStream, uint32_t iSize, void* pObject) \

@@ -1,6 +1,6 @@
 """Check pure-coroutine static linking in both modes, without any RPC/HTTP calls.
 
-WSL: python3 tools/check_coro_runtime.py [--build-dir ~/openidea-build-gcc13] [--asan]
+WSL: python3 tools/check_coro_runtime.py [--build-dir ~/CoroStack-build-gcc13] [--asan]
 Uses the existing build's flags/libraries and removes all temporary artifacts.
 Business/network regressions remain in ipcclient's managers.
 """
@@ -577,7 +577,7 @@ int main(int iCountParam, char** vArgumentsParam)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build-dir", type=Path, default=Path.home() / "openidea-build-gcc13")
+    parser.add_argument("--build-dir", type=Path, default=Path.home() / "CoroStack-build-gcc13")
     parser.add_argument("--asan", action="store_true", help="instrument the probe and framework headers with AddressSanitizer and UBSan")
     parser.add_argument("--mode", choices=("all", "mt", "st"), default="all")
     args = parser.parse_args()

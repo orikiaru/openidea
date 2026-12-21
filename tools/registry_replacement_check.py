@@ -83,10 +83,10 @@ def check(registry_port, redis_port):
     name = b"replacement_regression"
     sentinel = b"replacement_sentinel"
     value = b"127.0.0.1 43210"
-    prefix = b"oi:{openidea.dev}:svc:"
+    prefix = b"oi:{CoroStack.dev}:svc:"
     key = prefix + name + b":77"
     sentinel_key = prefix + sentinel + b":78"
-    owner_key = b"oi:{openidea.dev}:owner:" + name + b":77"
+    owner_key = b"oi:{CoroStack.dev}:owner:" + name + b":77"
     heartbeat = field(0, name) + field(1, struct.pack("<i", 77))
 
     def request(service, ident):
@@ -191,12 +191,12 @@ def check_reload_race(registry_port, redis_port, proxy):
     """Hold one real Redis snapshot across disconnect, then fail that owner's withdrawal."""
     name = b"reload_race_regression"
     sentinel = b"reload_race_sentinel"
-    prefix = b"oi:{openidea.dev}:svc:"
+    prefix = b"oi:{CoroStack.dev}:svc:"
     key = prefix + name + b":91"
     expected = b"127.0.0.1 43210"
     external = b"reload_external_first"
     external_next = b"reload_external_second"
-    base = b"oi:{openidea.dev}:"
+    base = b"oi:{CoroStack.dev}:"
 
     def add_external(service, ident):
         instance = service + b":" + str(ident).encode("ascii")
@@ -261,7 +261,7 @@ def check_reload_race(registry_port, redis_port, proxy):
 def check_owner_loss_disconnect(registry_port, redis_port):
     """An ownerless lease cannot reappear after its current session disconnects."""
     name, sentinel = b"owner_lost_disconnect", b"owner_lost_sentinel"
-    prefix = b"oi:{openidea.dev}:"
+    prefix = b"oi:{CoroStack.dev}:"
     key = prefix + b"svc:" + name + b":71"
     owner = prefix + b"owner:" + name + b":71"
     sentinel_key = prefix + b"svc:" + sentinel + b":72"

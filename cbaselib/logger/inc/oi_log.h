@@ -19,16 +19,20 @@ namespace Log
 {
 // 错误文本只转义控制字符，不把外部换行/NUL 当成日志边界；超长文本明确标记截断。
 // 不分配堆内存，异常处理路径也可使用。调用方不要传请求正文或凭据。
+// Escape control characters so line breaks and NUL in external errors cannot split entries. Mark truncated text explicitly.
+// No heap allocation. Safe on exception paths. Never pass request bodies or credentials.
 class DiagnosticText
 {
   public:
 	explicit DiagnosticText(std::string_view sText) noexcept;
 	// 转义后的文本。
+	// Escaped text.
 	const char* GetText() const noexcept
 	{
 		return m_vText;
 	}
 	// 原文是否被截断。
+	// Whether the original text was truncated.
 	bool IsTruncated() const noexcept
 	{
 		return m_bTruncated;
@@ -36,17 +40,22 @@ class DiagnosticText
 
   private:
 	// 转义后的文本，末尾带结束符。最长 4096 个可见字符。
+	// Null-terminated escaped text, up to 4,096 visible characters.
 	char m_vText[4097]{};
 	// 原文超长，文本里已经标了截断。
+	// The input exceeded the limit and the text contains a truncation marker.
 	bool m_bTruncated = false;
 };
 
 // 按配置启用本地文件或远程日志客户端。
+// Enable local file output or the remote logging client according to configuration.
 int32_t Init();
 // logd 用此入口接收整行日志。摘掉回调后，有已初始化的远程客户端就恢复远发，否则只打 stdout。
+// logd receives complete lines here. Removing the callback restores remote output if initialized, otherwise output goes only to stdout.
 typedef int32_t (*LocalSink)(LOG_LEVEL iLevel, const char* pText, size_t iLength);
 void InitLocal(LocalSink fnSink);
 // 日志宏在一次调用内拼完整行，Log 只在表达式结束后读取缓冲。
+// The logging macro builds a complete line in one call. Log reads the buffer only after the expression finishes.
 class LogStream
 {
 	std::ostringstream m_stBuffer;
@@ -78,6 +87,7 @@ class LogStream
 bool IsEnabled(LOG_LEVEL iLevel) noexcept;
 int32_t Log(LOG_LEVEL iLevel, const LogStream& stStream);
 // 低于 min_level 时直接返回 OI_OK。文件模式成功表示已入队，队列满返回 OI_ERR_BUSY。
+// Return OI_OK below min_level. In file mode OI_OK means queued and OI_ERR_BUSY means the queue is full.
 int32_t Log(LOG_LEVEL iLevel, const char* pFormat, ...) __attribute__((format(printf, 2, 3)));
 }
 }
@@ -87,6 +97,7 @@ int32_t Log(LOG_LEVEL iLevel, const char* pFormat, ...) __attribute__((format(pr
 #define OI_LOG_FIRST(name, ...) name
 #if defined(_MSC_VER) && defined(_MSVC_TRADITIONAL) && _MSVC_TRADITIONAL
 // 传统 MSVC 不支持 __VA_OPT__。只取首个格式化实参判空，其余实参原样传给 Log。
+// Traditional MSVC lacks __VA_OPT__. Test only the first format argument for emptiness and pass the rest unchanged to Log.
 #define OI_LOG_THIRD(a, b, name, ...) name
 #define OI_LOG_PICK(args) OI_LOG_THIRD args
 #define OI_LOG_CHOICES(...) (unused, ##__VA_ARGS__, LOG_WRAPPER, OI_LOG_LINE)
